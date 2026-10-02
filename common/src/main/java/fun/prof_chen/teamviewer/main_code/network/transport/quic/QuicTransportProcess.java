@@ -20,7 +20,6 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -35,8 +34,8 @@ import java.util.stream.Stream;
  *
  * <p>native 分发:三大主力平台(windows-x86_64 / linux-x86_64 / osx-aarch_64)
  * 随 mod 内嵌;冷门两个(linux-aarch_64 / osx-x86_64)首连时从 Maven Central
- * 下载,以编译期内置的 SHA-256 校验。校验失败或无官方包的平台,QUIC 不可用,
- * 上层保持 WS 可用(显式配置切换,不自动回退)。</p>
+ * 下载,与同源发布的 .sha1 比对校验完整性。校验失败或无官方包的平台,QUIC
+ * 不可用,上层保持 WS 可用(显式配置切换,不自动回退)。</p>
  */
 public final class QuicTransportProcess implements TransportProcess {
     private static final Logger LOGGER = LoggerFactory.getLogger(QuicTransportProcess.class);
@@ -57,13 +56,6 @@ public final class QuicTransportProcess implements TransportProcess {
             "netty-resolver-" + NETTY_VERSION + ".jar",
             "netty-codec-base-" + NETTY_VERSION + ".jar",
             "netty-handler-" + NETTY_VERSION + ".jar");
-    /** 冷门平台运行时下载;digest 锁定本版本 jar,升级 NETTY_VERSION 时同步更新。
-     *  未列出的平台(native 随 mod 内嵌)从资源解包,校验即内嵌产物本身。 */
-    private static final Map<String, String> DOWNLOADABLE_NATIVES = Map.of(
-            "linux-aarch_64",
-            "350ba4c87cb8d2066d895f511605e1479da2c25e2bf5c2cf5dcb4cd34fcaae75",
-            "osx-x86_64",
-            "d8c48589adfafd798d1c4b3996d9b19dc7bd9f1785524b821388e2db73a52dd2");
 
     /** 每个进程只加载一次:native 已绑定到 loader,无法卸载。 */
     private static final AtomicReference<Object> sharedCore = new AtomicReference<>();
@@ -178,13 +170,14 @@ public final class QuicTransportProcess implements TransportProcess {
         Path bundleDirectory = cacheDirectory.resolve("netty-" + NETTY_VERSION);
         Files.createDirectories(bundleDirectory);
         cleanupStaleVersions(cacheDirectory, bundleDirectory.getFileName().toString());
+        cleanupStaleTemporaries(bundleDirectory);
 
         List<Path> jars = new ArrayList<>(BUNDLE_CLASS_JARS.size() + 1);
         for (String jarName : BUNDLE_CLASS_JARS) {
-            jars.add(materialize(jarName, bundleDirectory, null));
+            jars.add(materialize(jarName, bundleDirectory, false));
         }
         String nativeJarName = "netty-codec-native-quic-" + NETTY_VERSION + "-" + classifier + ".jar";
-        jars.add(materialize(nativeJarName, bundleDirectory, DOWNLOADABLE_NATIVES.get(classifier)));
+        jars.add(materialize(nativeJarName, bundleDirectory, true));
 
         URL[] urls = jars.stream()
                 .map(QuicTransportProcess::toUrl)
@@ -233,51 +226,167 @@ public final class QuicTransportProcess implements TransportProcess {
         }
     }
 
-    /** 解包内嵌 jar 或下载缺失 native。内嵌 jar 无版本指纹可用:每次进程内
-     *  首次加载都从资源原样重写(mod 升级后旧缓存内容必须被替换,否则
-     *  child 会拿着上一版的适配核字节码跑)——单次进程只发生一次,开销可忽略。
-     *  下载 native 以 SHA-256 锁定,已校验通过的缓存直接复用。 */
-    private static Path materialize(String jarName, Path bundleDirectory, String expectedSha256)
+    /** 解包内嵌 jar 或下载缺失 native。磁盘读写最小化:
+     *  文件名钉了 netty 版本的 jar,目标存在即复用(零盘读)——换 netty
+     *  版本必然换文件名,不存在撞旧内容;唯一没有版本指纹的
+     *  teamviewer-quic-core.jar 用哈希比对防串版(mod 升级时重写,只读
+     *  这一个小文件);写入一律 临时文件+原子改名,目标永不出现半截文件,
+     *  因此"目标存在"即可信。改名失败说明目标被另一实例占用(Windows
+     *  写锁):并发首包的赢家刚写完同一份内容,直接复用;若本进程要的是
+     *  不同内容(新旧版本双开),抛错让该实例 QUIC 不可用,按门设计由
+     *  用户显式切回 WS,不做退避目录。
+     *  下载 native:落到目标的必然是完整且通过同源 .sha1 校验的字节,
+     *  存在即复用,缺失才首连下载。 */
+    static Path materialize(String jarName, Path bundleDirectory, boolean downloadableNative)
             throws IOException {
         Path target = bundleDirectory.resolve(jarName);
-        String resourcePath = BUNDLE_RESOURCE_ROOT + jarName;
-        if (expectedSha256 == null) {
-            try (InputStream input = QuicTransportProcess.class.getResourceAsStream(resourcePath)) {
-                if (input == null) {
-                    throw new IOException("QUIC bundle resource is missing: " + resourcePath);
+        if (downloadableNative) {
+            // 可下载平台:落到目标的必然是完整且校验通过的字节,存在即复用
+            if (Files.isRegularFile(target)) {
+                return target;
+            }
+            LOGGER.info("Downloading QUIC native bundle {} (about 2.5 MiB) from Maven Central", jarName);
+            Path download = tempSibling(target, ".download");
+            try {
+                fetchToFile(MAVEN_URL + classifierPart(jarName) + ".jar", download);
+                // 完整性校验:与 Maven Central 同源发布的 .sha1 比对——不是
+                // 钉定白名单,只保证"拿到的就是官方发布的这一份"且下载完整
+                // (截断、代理吐错误页都会在此被拒)。
+                String expected = fetchText(MAVEN_URL + classifierPart(jarName) + ".jar.sha1");
+                if (!expected.trim().equalsIgnoreCase(sha1Hex(download))) {
+                    throw new IOException("QUIC native download failed SHA-1 verification for " + jarName);
                 }
-                atomicCopy(input, target);
+                try {
+                    Files.move(download, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException locked) {
+                    // 另一实例并发首包先赢:目标必然同样完整且校验通过,直接复用
+                    if (!Files.isRegularFile(target)) {
+                        throw locked;
+                    }
+                }
+            } finally {
+                Files.deleteIfExists(download);
+            }
+            return target;
+        }
+        String resourcePath = BUNDLE_RESOURCE_ROOT + jarName;
+        if (Files.isRegularFile(target) && jarName.contains(NETTY_VERSION)) {
+            return target;
+        }
+        String resourceHash = null;
+        if (Files.isRegularFile(target)) {
+            try (InputStream input = openBundleResource(resourcePath)) {
+                resourceHash = sha256(input);
+            }
+            if (resourceHash.equals(sha256(target))) {
                 return target;
             }
         }
-        // 可下载平台:已缓存且校验通过 → 复用;未缓存或校验失败 → 首连下载
-        if (Files.isRegularFile(target) && expectedSha256.equals(sha256(target))) {
-            return target;
+        try (InputStream input = openBundleResource(resourcePath)) {
+            atomicExtract(input, target);
         }
-        LOGGER.info("Downloading QUIC native bundle {} (about 2.5 MiB) from Maven Central", jarName);
-        HttpURLConnection connection =
-                (HttpURLConnection) new URL(MAVEN_URL + classifierPart(jarName) + ".jar")
-                        .openConnection();
+        if (resourceHash != null && !resourceHash.equals(sha256(target))) {
+            throw new IOException("QUIC bundle " + jarName
+                    + " is locked by another (older) Minecraft instance; "
+                    + "QUIC unavailable for this instance");
+        }
+        return target;
+    }
+
+    private static void fetchToFile(String url, Path target) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(10_000);
         connection.setReadTimeout(30_000);
-        int status = connection.getResponseCode();
-        if (status != 200) {
-            throw new IOException("QUIC native download failed with HTTP " + status);
-        }
-        Path download = target.resolveSibling(target.getFileName() + ".download");
-        try (InputStream input = connection.getInputStream()) {
-            atomicCopy(input, download);
+        try {
+            int status = connection.getResponseCode();
+            if (status != 200) {
+                throw new IOException("Download failed with HTTP " + status + ": " + url);
+            }
+            try (InputStream input = connection.getInputStream();
+                 OutputStream output = Files.newOutputStream(target)) {
+                input.transferTo(output);
+            }
         } finally {
             connection.disconnect();
         }
-        String digest = sha256(download);
-        if (!expectedSha256.equals(digest)) {
-            Files.deleteIfExists(download);
-            throw new IOException("QUIC native download failed SHA-256 verification for " + jarName);
-        }
-        Files.move(download, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        return target;
     }
+
+    private static String fetchText(String url) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(10_000);
+        connection.setReadTimeout(10_000);
+        try {
+            int status = connection.getResponseCode();
+            if (status != 200) {
+                throw new IOException("Checksum fetch failed with HTTP " + status + ": " + url);
+            }
+            try (InputStream input = connection.getInputStream()) {
+                return new String(input.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static String sha1Hex(Path file) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            try (InputStream input = Files.newInputStream(file)) {
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = input.read(chunk)) != -1) {
+                    digest.update(chunk, 0, read);
+                }
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest.digest()) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (Exception error) {
+            throw new IOException("SHA-1 unavailable", error);
+        }
+    }
+
+    private static InputStream openBundleResource(String resourcePath) throws IOException {
+        InputStream input = QuicTransportProcess.class.getResourceAsStream(resourcePath);
+        if (input == null) {
+            throw new IOException("QUIC bundle resource is missing: " + resourcePath);
+        }
+        return input;
+    }
+
+    /** 临时文件+原子改名落位。改名失败说明目标被另一实例占用:并发首包的
+     *  赢家刚写完同一份内容 → 直接复用;是否接受复用由调用方按内容约束
+     *  把关(见 materialize)。 */
+    private static void atomicExtract(InputStream input, Path target) throws IOException {
+        Path temporary = tempSibling(target, ".tmp");
+        try {
+            try (OutputStream output = Files.newOutputStream(temporary)) {
+                input.transferTo(output);
+            }
+            try {
+                Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException locked) {
+                if (Files.isRegularFile(target)) {
+                    LOGGER.info("QUIC bundle {} was just materialized by another instance; reusing",
+                            target.getFileName());
+                    return;
+                }
+                throw locked;
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    /** 临时文件名带进程号与随机量:共享 config 目录的多实例不会互踩同一份中间文件。 */
+    private static Path tempSibling(Path target, String suffix) {
+        return target.resolveSibling(target.getFileName() + "." + PROCESS_TAG + suffix);
+    }
+
+    private static final String PROCESS_TAG =
+            "p" + ProcessHandle.current().pid() + "-" + Long.toHexString(System.nanoTime());
 
     private static String classifierPart(String nativeJarName) {
         // netty-codec-native-quic-<version>-<classifier>.jar → <classifier>
@@ -285,23 +394,19 @@ public final class QuicTransportProcess implements TransportProcess {
         return nativeJarName.substring(prefix.length(), nativeJarName.length() - ".jar".length());
     }
 
-    private static void atomicCopy(InputStream input, Path target) throws IOException {
-        Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
-        try (OutputStream output = Files.newOutputStream(temporary)) {
-            input.transferTo(output);
+    private static String sha256(Path file) throws IOException {
+        try (InputStream input = Files.newInputStream(file)) {
+            return sha256(input);
         }
-        Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private static String sha256(Path file) throws IOException {
+    private static String sha256(InputStream input) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream input = Files.newInputStream(file)) {
-                byte[] chunk = new byte[8192];
-                int read;
-                while ((read = input.read(chunk)) != -1) {
-                    digest.update(chunk, 0, read);
-                }
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = input.read(chunk)) != -1) {
+                digest.update(chunk, 0, read);
             }
             StringBuilder hex = new StringBuilder();
             for (byte b : digest.digest()) {
@@ -322,6 +427,28 @@ public final class QuicTransportProcess implements TransportProcess {
                         try (Stream<Path> walk = Files.walk(path)) {
                             walk.sorted(java.util.Comparator.reverseOrder())
                                     .forEach(child -> child.toFile().delete());
+                        } catch (IOException ignored) {
+                        }
+                    });
+        } catch (IOException ignored) {
+        }
+    }
+
+    /** 清理残留中间文件:带进程号的 .tmp/.download 在进程崩溃时可能残留,
+     *  超过 1 小时的直接删(存活进程的中间文件只存在毫秒级,不会误伤)。 */
+    private static void cleanupStaleTemporaries(Path bundleDirectory) {
+        long cutoff = System.currentTimeMillis() - java.time.Duration.ofMinutes(60).toMillis();
+        try (Stream<Path> entries = Files.list(bundleDirectory)) {
+            entries.filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String name = path.getFileName().toString();
+                        return name.endsWith(".tmp") || name.endsWith(".download");
+                    })
+                    .forEach(path -> {
+                        try {
+                            if (Files.getLastModifiedTime(path).toMillis() < cutoff) {
+                                Files.deleteIfExists(path);
+                            }
                         } catch (IOException ignored) {
                         }
                     });
