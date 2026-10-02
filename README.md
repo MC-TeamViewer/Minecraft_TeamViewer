@@ -1,7 +1,7 @@
 # TeamViewRelay Mod
 
 TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野、实体、战术报点和共享路标。
-当前发布版本为 `v0.8.7-proto0.7.1`。实际验证的运行范围如下：
+当前发布版本为 `v0.10.0-alpha.10-proto0.9.0`。实际验证的运行范围如下：
 
 | 安装产物 | Loader | 可运行的 Minecraft 版本 |
 | --- | --- | --- |

@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.10.0-alpha.10-proto0.9.0 - 2026-10-02
+
+### 行为修正
+
+- QUIC 门 netty bundle 解包改为「内容一致即复用」:同机多实例共享同一
+  config 目录时,Windows 上先启动实例打开的缓存 jar 是写锁定的,旧版
+  「每次进程首载原样重写」会让第二个实例覆盖失败、QUIC 不可用;现在
+  后启动实例零写入直接共享读。netty jar 文件名钉版本,存在即复用
+  (零盘读);唯一无版本指纹的 teamviewer-quic-core.jar 保留哈希比对,
+  防 mod 升级后 child 拿旧适配核字节码。
+- QUIC 门下载平台校验从编译期 SHA-256 钉值改为 Maven Central 同源发布
+  的 .sha1 比对:去除手工维护的哈希常量表(升级 netty 版本不再需要同步
+  改钉值),仍可拦截截断与代理错误页;信任边界收敛为 HTTPS + Maven
+  Central 本身。
+- 临时文件名带进程号与随机量,多实例并发解包不再互踩同一份中间文件;
+  启动时清理超 1 小时的 .tmp/.download 崩溃残留。
+
+### 配置
+
+- 全部状态收拢到单一目录 `config/team-view-relay/`(主配置 json、插件
+  目录、插件状态、QUIC 缓存),不再散落 config 根部。旧位置的文件不会
+  自动迁移:升级用户需手动把 `config/team-view-relay.json` 移入
+  `config/team-view-relay/`(旧 QUIC 缓存目录可直接删除,按需重建)。
+
+### 兼容性
+
+- Fabric Loader 声明下限从 0.17.2 降至 0.12.5(1.21.9+/26.x 目标维持
+  各自更高版本):代码仅依赖远古稳定 Loader API 与机制,老 Loader 实例
+  现在可以安装运行。
+
 ## v0.10.0-alpha.9-proto0.9.0 - 2026-09-12
 
 ### 行为修正
