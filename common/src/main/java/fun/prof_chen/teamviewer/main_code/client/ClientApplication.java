@@ -15,6 +15,7 @@ import fun.prof_chen.teamviewer.main_code.config.ui.ConfigUiSessions;
 import fun.prof_chen.teamviewer.main_code.model.RemotePlayerInfo;
 import fun.prof_chen.teamviewer.main_code.model.LastSeenPlayerInfo;
 import fun.prof_chen.teamviewer.main_code.model.SharedWaypointInfo;
+import fun.prof_chen.teamviewer.main_code.network.abstraction.RuntimeGateway;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportProcess;
 import fun.prof_chen.teamviewer.main_code.network.transport.OkHttpTransportProcess;
 import fun.prof_chen.teamviewer.main_code.network.transport.SchemeRoutingTransportProcess;
@@ -31,6 +32,7 @@ import fun.prof_chen.teamviewer.main_code.sync.impl.repository.MapBackedRemotePl
 import fun.prof_chen.teamviewer.main_code.sync.impl.repository.MapBackedLastSeenPlayerRepository;
 import fun.prof_chen.teamviewer.main_code.sync.impl.repository.MapBackedSharedWaypointRepository;
 
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -52,17 +54,18 @@ public final class ClientApplication<W, H> implements ClientEventHandler<W, H> {
 
     private ClientApplication(ClientAdapterBundle<W, H> adapters) {
         this.adapters = Objects.requireNonNull(adapters, "adapters");
-        Config config = Config.load(adapters.runtimeGateway().getConfigDirectory().resolve(CONFIG_FILE_NAME));
+        RuntimeGateway gateway = adapters.runtimeGateway();
+        Path configRoot = gateway.getConfigDirectory().resolve(RuntimeGateway.CONFIG_ROOT_DIR_NAME);
+        Config config = Config.load(configRoot.resolve(CONFIG_FILE_NAME));
         IntegrationRegistry integrations = adapters.integrationRegistry();
         Map<UUID, RemotePlayerInfo> remotePlayers = new ConcurrentHashMap<>();
         Map<UUID, LastSeenPlayerInfo> lastSeenPlayers = new ConcurrentHashMap<>();
         Map<String, SharedWaypointInfo> sharedWaypoints = new ConcurrentHashMap<>();
         // 传输门按 URL scheme 每次连接时显式选择(quic:// → 裸 QUIC,其余 → WS),
-        // 不自动回退;QUIC 门的 netty bundle 解包缓存放在配置目录下的专属子目录。
+        // 不自动回退;QUIC 门的 netty bundle 解包缓存收拢在唯一配置根目录的 quic 子目录。
         TransportProcess transport = new SchemeRoutingTransportProcess(
                 new OkHttpTransportProcess(),
-                new QuicTransportProcess(
-                        adapters.runtimeGateway().getConfigDirectory().resolve("team-view-relay-quic")));
+                new QuicTransportProcess(configRoot.resolve("quic")));
         NetworkManager network = new NetworkManager(
                 remotePlayers, lastSeenPlayers, adapters.runtimeGateway(), transport);
         NetworkManager.setConfigGateway(config);

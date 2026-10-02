@@ -105,7 +105,7 @@ public final class IntegrationPluginManager {
         this.config = Objects.requireNonNull(config, "config");
         this.hostAccess = Objects.requireNonNull(hostAccess, "hostAccess");
         this.wallClock = Objects.requireNonNull(wallClock, "wallClock");
-        Path root = platform.getConfigDirectory().resolve("team-view-relay");
+        Path root = platform.getConfigDirectory().resolve(RuntimeGateway.CONFIG_ROOT_DIR_NAME);
         this.pluginDirectory = root.resolve("plugins");
         this.disabledPluginDirectory = root.resolve("plugins-disabled");
         this.stateStore = new PluginStateStore(root.resolve("plugin-state.json"));

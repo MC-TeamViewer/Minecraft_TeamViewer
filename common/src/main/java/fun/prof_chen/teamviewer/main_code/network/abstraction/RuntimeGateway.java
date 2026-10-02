@@ -9,6 +9,9 @@ import java.util.Locale;
 import java.util.UUID;
 
 public interface RuntimeGateway {
+    /** Loader 配置目录下唯一的状态根目录名：配置、插件、插件状态、QUIC 缓存都收拢在其中。 */
+    String CONFIG_ROOT_DIR_NAME = "team-view-relay";
+
     String getCurrentDimensionId();
 
     UUID getLocalPlayerId();

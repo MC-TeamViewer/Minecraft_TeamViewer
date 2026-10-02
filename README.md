@@ -202,9 +202,11 @@ Minecraft 26.1.2 + JourneyMap 6.0.5 的小地图只绘制当前视口内的 Rela
 
 ### 首次配置
 
-配置文件路径：
+配置文件路径（全部状态收拢在同一个目录下：主配置、插件、插件状态、QUIC 缓存）：
 
-- `config/team-view-relay.json`
+- `config/team-view-relay/team-view-relay.json`
+
+从旧版本升级的用户请手动把 `config/team-view-relay.json` 移入 `config/team-view-relay/`（QUIC 缓存目录 `config/team-view-relay-quic/` 可直接删除，会自动重建）。
 
 游戏内首次建议配置：
 
