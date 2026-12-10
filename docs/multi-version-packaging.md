@@ -7,8 +7,10 @@ packaging. Read it together with `adapter-sdk.md` before editing client code.
 
 Each manifest target produces a complete standalone Fabric Mod and a complete standalone NeoForge
 Mod. Each contains the Java 17 Loader-neutral bootstrap,
-Java 17 common SDK/runtime, one target adapter and all required nested libraries. It must work by
-itself and must not expose the internal adapter Mod ID.
+Java 17 common SDK/runtime, one target adapter and its required nested libraries. Both standalone
+and All-in-One have an embedded QUIC edition and a `QUIC-On-Demand` edition. Collection omits only
+the embedded Netty resources from the latter. Its QUIC core and download manifest are embedded,
+and a player can approve the dependency download when first connecting over QUIC.
 
 The Fabric All-in-One Jar contains the same bootstrap/common/library payload once and one remapped slim
 adapter per target under `META-INF/jars`. A slim adapter may declare a cross-compiled and verified

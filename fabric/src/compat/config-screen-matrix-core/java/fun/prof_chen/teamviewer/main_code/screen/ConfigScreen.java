@@ -128,6 +128,7 @@ public final class ConfigScreen extends Screen {
 
     @Override
     public void render(MatrixStack context, int mouseX, int mouseY, float delta) {
+        renderBackground(context);
         super.render(context, mouseX, mouseY, delta);
         ConfigPageView current = session.config().page(pageId, width, height);
         textRenderer.drawWithShadow(context, toText(current.title()),

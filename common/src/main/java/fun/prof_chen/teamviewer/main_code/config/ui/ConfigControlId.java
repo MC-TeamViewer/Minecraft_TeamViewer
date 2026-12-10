@@ -114,6 +114,9 @@ public record ConfigControlId(String value) {
     private static ConfigControlId fixed(String value) { return new ConfigControlId(value); }
 
     public static final ConfigControlId SERVER_URL = fixed("SERVER_URL");
+    public static final ConfigControlId QUIC_DOWNLOAD_SIZE = fixed("QUIC_DOWNLOAD_SIZE");
+    public static final ConfigControlId QUIC_DOWNLOAD_SOURCE = fixed("QUIC_DOWNLOAD_SOURCE");
+    public static final ConfigControlId CONFIRM_QUIC_DOWNLOAD = fixed("CONFIRM_QUIC_DOWNLOAD");
     public static final ConfigControlId ROOM_CODE = fixed("ROOM_CODE");
     public static final ConfigControlId ALLOW_INSECURE_TLS = fixed("ALLOW_INSECURE_TLS");
     public static final ConfigControlId OPEN_DISPLAY = fixed("OPEN_DISPLAY");

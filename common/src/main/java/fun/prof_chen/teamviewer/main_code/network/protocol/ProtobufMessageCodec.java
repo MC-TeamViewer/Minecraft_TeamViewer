@@ -18,12 +18,11 @@ public final class ProtobufMessageCodec implements MessageCodec {
 				return envelope.build().toByteArray();
 			}
 			if (packet instanceof ProtocolPackets.PlayersPatchPacket playersPatch) {
-				envelope.setPlayerReportBundle(
-						PlayerReportBundle.newBuilder()
-								.setSubmitPlayerId(uuidString(playersPatch.submitPlayerId))
-								.setPlayersPatch(buildPlayerPatchScope(playersPatch.upsert, playersPatch.delete))
-								.build()
-				);
+				PlayerReportBundle.Builder report = PlayerReportBundle.newBuilder()
+						.setSubmitPlayerId(uuidString(playersPatch.submitPlayerId))
+						.setPlayersPatch(buildPlayerPatchScope(playersPatch.upsert, playersPatch.delete));
+				if (playersPatch.playersSequence > 0L) report.setPlayersSequence(playersPatch.playersSequence);
+				envelope.setPlayerReportBundle(report);
 				return envelope.build().toByteArray();
 			}
 			if (packet instanceof ProtocolPackets.EntitiesPatchPacket entitiesPatch) {
@@ -53,6 +52,9 @@ public final class ProtobufMessageCodec implements MessageCodec {
 								)
 								.build()
 				);
+				if (stateClear.playersSequence > 0L) {
+					envelope.getPlayerReportBundleBuilder().setPlayersSequence(stateClear.playersSequence);
+				}
 				return envelope.build().toByteArray();
 			}
 			if (packet instanceof ProtocolPackets.TabPlayersPatchPacket tabPlayersPatch) {
@@ -662,6 +664,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 	private ProtocolPackets.SnapshotFullInboundPacket decodeSnapshotFull(SnapshotFull message) {
 		ProtocolPackets.SnapshotFullInboundPacket packet = new ProtocolPackets.SnapshotFullInboundPacket();
 		packet.type = "snapshot_full";
+		packet.serverTime = message.hasServerTime() ? message.getServerTime() : null;
 		packet.players = decodePlayerDataMap(message.getPlayersMap());
 		packet.entities = decodeEntityDataMap(message.getEntitiesMap());
 		packet.waypoints = decodeWaypointDataMap(message.getWaypointsMap());
@@ -674,6 +677,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 	private ProtocolPackets.PatchInboundPacket decodePatch(Patch message) {
 		ProtocolPackets.PatchInboundPacket packet = new ProtocolPackets.PatchInboundPacket();
 		packet.type = "patch";
+		packet.serverTime = message.hasServerTime() ? message.getServerTime() : null;
 		packet.players = message.hasPlayers() ? decodePlayerPatchScope(message.getPlayers()) : null;
 		packet.entities = message.hasEntities() ? decodeEntityPatchScope(message.getEntities()) : null;
 		packet.waypoints = message.hasWaypoints() ? decodeWaypointPatchScope(message.getWaypoints()) : null;

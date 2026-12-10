@@ -122,6 +122,7 @@ dependencies {
     jarJar "org.jetbrains.kotlin:kotlin-stdlib:${projectProperties.getProperty('kotlin_version')}"
     jarJar "com.google.protobuf:protobuf-java:${projectProperties.getProperty('protobuf_version')}"
     jarJar "com.google.protobuf:protobuf-java-util:${projectProperties.getProperty('protobuf_version')}"
+    jarJar "com.github.luben:zstd-jni:${projectProperties.getProperty('zstd_jni_version')}"
     jarJar "org.luaj:luaj-jse:${projectProperties.getProperty('luaj_version')}"
 }
 
@@ -303,8 +304,8 @@ tasks.register("verifyLegacyStandalone") {
                 throw new GradleException("Legacy NeoForge standalone logo must be a root Jar resource")
             }
             def nestedRuntimeCount = names.count { it.startsWith("META-INF/jarjar/") && it.endsWith(".jar") }
-            if (nestedRuntimeCount != 6) {
-                throw new GradleException("${archive.name} has ${nestedRuntimeCount} nested runtimes; expected 6")
+            if (nestedRuntimeCount != 7 || !names.any { it.startsWith("META-INF/jarjar/zstd-jni-") }) {
+                throw new GradleException("${archive.name} must contain seven nested runtimes, including zstd-jni")
             }
         } finally {
             entries.close()

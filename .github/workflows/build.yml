@@ -136,7 +136,7 @@ jobs:
           else
             task build-neoforge-target TARGET="${{ matrix.minecraft }}"
           fi
-      - name: Upload standalone Jar
+      - name: Upload standalone Jars
         uses: actions/upload-artifact@v6
         with:
           name: team-view-relay-standalone-${{ matrix.loader }}-${{ matrix.minecraft }}
@@ -251,9 +251,13 @@ jobs:
           python3 scripts/minecraft_targets.py collect-universal
           python3 scripts/minecraft_targets.py collect-neoforge-aio
           python3 scripts/minecraft_targets.py verify-release-set
+          cd build-artifacts
+          sha256sum *.jar > SHA256SUMS
       - name: Upload official release Jars
         uses: actions/upload-artifact@v6
         with:
           name: team-view-relay-all-release-jars
-          path: build-artifacts/*.jar
+          path: |
+            build-artifacts/*.jar
+            build-artifacts/SHA256SUMS
           if-no-files-found: error

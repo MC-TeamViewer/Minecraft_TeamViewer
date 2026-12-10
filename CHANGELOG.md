@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.0-alpha.11-proto0.9.0
+
+- Fabric 与 NeoForge 的独立包和 All-in-One 均提供内嵌 QUIC 版及 `QUIC-On-Demand` 版。按需版仅在玩家确认后，才从 Maven Central 下载当前系统需要的 Netty 依赖。下载完成后校验 SHA-256 并复用本地缓存。
+- 内嵌版优先使用随包提供的依赖，覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。
+- 补齐旧版 NeoForge 独立包的 zstd 依赖，供启用压缩的 QUIC 和 WebSocket 连接使用。
+
 ## v0.10.0-alpha.10-proto0.9.0 - 2026-10-02
 
 ### 行为修正

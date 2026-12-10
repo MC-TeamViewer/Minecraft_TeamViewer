@@ -30,6 +30,7 @@ import fun.prof_chen.teamviewer.main_code.network.protocol.MessageCodec;
 import fun.prof_chen.teamviewer.main_code.network.protocol.EntityPatchView;
 import fun.prof_chen.teamviewer.main_code.network.protocol.ProtocolVersionUtil;
 import fun.prof_chen.teamviewer.main_code.network.protocol.ProtocolPackets;
+import fun.prof_chen.teamviewer.main_code.network.transport.SchemeRoutingTransportProcess;
 import fun.prof_chen.teamviewer.main_code.network.protocol.ProtobufMessageCodec;
 import fun.prof_chen.teamviewer.main_code.network.protocol.UuidBinaryCodec;
 
@@ -55,8 +56,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -92,6 +95,7 @@ public class NetworkManager {
 	public enum ConnectionStage {
 		DISCONNECTED,
 		CONNECTING,
+		DOWNLOAD_APPROVAL_REQUIRED,
 		CONNECTED_HANDSHAKING,
 		CONNECTED,
 		FAILED
@@ -283,6 +287,8 @@ public class NetworkManager {
 	
 	// 上次发送的玩家快照 - 用于计算增量更新
 	private final Map<String, Map<String, Object>> lastSentPlayersSnapshot = new HashMap<>();
+	private static final Set<String> PLAYER_MOVEMENT_FIELDS = Set.of("x", "y", "z", "vx", "vy", "vz", "dimension");
+	private final Map<UUID, Double> playerMovementTimes = new HashMap<>();
 	
 	// 上次发送的实体快照 - 用于计算增量更新
 	private final Map<String, Map<String, Object>> lastSentEntitiesSnapshot = new HashMap<>();
@@ -298,7 +304,12 @@ public class NetworkManager {
 	private SocketProcess socket;
 	
 	// 重连调度器 - 负责连接失败后的自动重连
-	private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor();
+	private final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
+		Thread thread = new Thread(task, "teamviewrelay-reconnect");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private ScheduledFuture<?> pendingReconnect;
 	private final ExecutorService digestExecutor = Executors.newSingleThreadExecutor(task -> {
 		Thread thread = new Thread(task, "teamviewrelay-digest");
 		thread.setDaemon(true);
@@ -314,6 +325,7 @@ public class NetworkManager {
 	// 连接状态标志 - 表示当前是否与服务器保持连接
 	private volatile boolean isConnected = false;
 	/** 服务端在 HandshakeAck 中确认启用上行位置 datagram(alpha.5);未确认 = 全走可靠流。 */
+	private long playersReportSequence;
 	private volatile boolean uplinkMovementDatagramAccepted = false;
 	/** 服务端在 HandshakeAck 中确认下发 movement datagram(alpha.6 回执);未确认 = 不消费下行 datagram。 */
 	private volatile boolean downlinkMovementDatagramAccepted = false;
@@ -328,6 +340,7 @@ public class NetworkManager {
 	
 	// 重连意愿标志 - 控制是否应该尝试重连
 	private volatile boolean shouldReconnect = false;
+	private volatile boolean dependencyDownloadApproved;
 	private volatile int maxReconnectAttempts = UNLIMITED_RECONNECT_ATTEMPTS;
 	private final AtomicInteger reconnectAttemptsRemaining = new AtomicInteger(UNLIMITED_RECONNECT_ATTEMPTS);
 	private volatile long reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
@@ -593,12 +606,21 @@ public class NetworkManager {
 		if (configGateway == null || transport == null) {
 			return;
 		}
+		cancelPendingReconnect();
 		shouldReconnect = true;
 		reconnectSuppressedForVersionMismatch = false;
 		this.maxReconnectAttempts = normalizeReconnectAttempts(maxReconnectAttempts);
 		reconnectAttemptsRemaining.set(this.maxReconnectAttempts);
 		this.reconnectDelayMs = normalizeReconnectDelayMs(reconnectDelayMs);
 		doConnectAttempt();
+	}
+
+	public long pendingDependencyDownloadBytes(String uri) {
+		return transport == null || dependencyDownloadApproved ? 0 : transport.pendingDownloadBytes(uri);
+	}
+
+	public void approveDependencyDownload() {
+		dependencyDownloadApproved = true;
 	}
 
 	/** 调试开关开启时解析 QUIC 密钥导出文件路径;关闭或网关缺失返回空串(= 不收集)。 */
@@ -640,12 +662,35 @@ public class NetworkManager {
 			this.socket = null;
 		}
 
+		boolean downloadApproved = dependencyDownloadApproved;
+		boolean dependencyDownloadPending = transport.pendingDownloadBytes(uri) > 0;
+		if (!downloadApproved && dependencyDownloadPending) {
+			shouldReconnect = false;
+			connectionStage = ConnectionStage.DOWNLOAD_APPROVAL_REQUIRED;
+			invalidateConnectionAttempt(attemptId);
+			notifyConnectionStatusChanged(false);
+			return;
+		}
+		TransportOptions options = new TransportOptions(useSystemProxy, enableCompression, allowInsecureTls,
+				configGateway.getCompressionSuite(), configGateway.isWsPlainNoDeflate(), quicKeyLogPath,
+				downloadApproved);
+		if (dependencyDownloadPending || SchemeRoutingTransportProcess.usesQuic(uri)) {
+			reconnectExecutor.execute(() -> connectTransport(attemptId, uri, options));
+		} else {
+			connectTransport(attemptId, uri, options);
+		}
+	}
+
+	private void connectTransport(long attemptId, String uri, TransportOptions options) {
+		if (!isCurrentConnectionAttempt(attemptId)) {
+			return;
+		}
 		try {
-			this.socket = transport.connect(uri, new TransportOptions(useSystemProxy, enableCompression, allowInsecureTls,
-					configGateway.getCompressionSuite(), configGateway.isWsPlainNoDeflate(), quicKeyLogPath), new TransportListener() {
+			CompletableFuture<Void> socketReady = new CompletableFuture<>();
+			SocketProcess connected = transport.connect(uri, options, new TransportListener() {
 				@Override
 				public void onOpen(String negotiatedExtensions) {
-					handleTransportOpen(attemptId, negotiatedExtensions);
+					socketReady.thenRun(() -> handleTransportOpen(attemptId, negotiatedExtensions));
 				}
 
 				@Override
@@ -678,18 +723,16 @@ public class NetworkManager {
 					handleTransportFailure(attemptId, error);
 				}
 			});
-		} catch (Exception e) {
-			if (!isCurrentConnectionAttempt(attemptId)) {
-				return;
+			synchronized (this) {
+				if (isCurrentConnectionAttempt(attemptId)) {
+					this.socket = connected;
+				} else if (connected != null) {
+					connected.close(1000, "superseded");
+				}
 			}
-			this.transportOpen = false;
-			this.isConnected = false;
-			this.connectionStage = ConnectionStage.FAILED;
-			invalidateConnectionAttempt(attemptId);
-			this.lastConnectionError = formatThrowableReason(e);
-			LOGGER.error("Failed to connect to TeamViewRelay server at {}: {}", configGateway.getServerURL(), e.getMessage());
-			notifyConnectionStatusChanged(false);
-			scheduleReconnect();
+			socketReady.complete(null);
+		} catch (Exception e) {
+			handleTransportFailure(attemptId, e);
 		}
 	}
 
@@ -705,8 +748,15 @@ public class NetworkManager {
 	 * - 捕获调度器不可用的情况
 	 * - 记录警告日志但不影响主流程
 	 */
-	private void scheduleReconnect() {
-		if (!shouldReconnect) {
+	private void cancelPendingReconnect() {
+		if (pendingReconnect != null) {
+			pendingReconnect.cancel(false);
+			pendingReconnect = null;
+		}
+	}
+
+	private void scheduleReconnect(long failedAttemptId) {
+		if (!shouldReconnect || failedAttemptId != connectionAttemptSequence || pendingReconnect != null) {
 			return;
 		}
 		int remainingBeforeSchedule = claimReconnectAttempt(reconnectAttemptsRemaining);
@@ -716,7 +766,13 @@ public class NetworkManager {
 			return;
 		}
 		try {
-			reconnectExecutor.schedule(this::doConnectAttempt, reconnectDelayMs, TimeUnit.MILLISECONDS);
+			pendingReconnect = reconnectExecutor.schedule(() -> enqueueMainThreadTask(() -> {
+				if (failedAttemptId != connectionAttemptSequence || !shouldReconnect || pendingReconnect == null) {
+					return;
+				}
+				pendingReconnect = null;
+				doConnectAttempt();
+			}), reconnectDelayMs, TimeUnit.MILLISECONDS);
 		} catch (RejectedExecutionException e) {
 			LOGGER.warn("Reconnect scheduler is unavailable: {}", e.getMessage());
 		}
@@ -739,6 +795,7 @@ public class NetworkManager {
 		long attemptId = activeConnectionAttemptId;
 		UUID localPlayerId = runtimeGateway != null ? runtimeGateway.getLocalPlayerId() : null;
 		shouldReconnect = false;
+		cancelPendingReconnect();
 		resetReconnectPolicy();
 		invalidateConnectionAttempt(attemptId);
 		synchronized (outboundStateLock) {
@@ -872,11 +929,14 @@ public class NetworkManager {
 		// 上行位置 datagram(alpha.5):服务端确认且无删除/定向补漏/强制全量时,
 		// 位置以**绝对值**整表上送(丢失自愈于下一 tick 的绝对值重发,无 diff 基线
 		// 问题);删除与校正数据必须走可靠流。sendDatagram 失败回落下方可靠路径。
+		long playersSequence = uplinkMovementDatagramAccepted ? ++playersReportSequence : 0L;
 		boolean datagramUplink = uplinkMovementDatagramAccepted
 				&& socket != null
 				&& delete.isEmpty()
 				&& !hadPendingPlayerRefresh
-				&& !shouldForcePlayersFullRefresh();
+				&& !forceFullRefresh
+				&& lastSentPlayersSnapshot.keySet().containsAll(upsert.keySet())
+				&& upsert.values().stream().allMatch(fields -> PLAYER_MOVEMENT_FIELDS.containsAll(fields.keySet()));
 		if (datagramUplink) {
 			try {
 				long sentAt = now;
@@ -884,6 +944,7 @@ public class NetworkManager {
 				packet.submitPlayerId = UuidBinaryCodec.toBytes(submitPlayerId);
 				packet.upsert = currentSnapshot;
 				packet.delete = List.of();
+				packet.playersSequence = playersSequence;
 				byte[] payload = messageCodec.encode(packet);
 				if (socket.sendDatagram(payload)) {
 					captureOutgoingDatagram(payload);
@@ -905,6 +966,7 @@ public class NetworkManager {
 			packet.submitPlayerId = UuidBinaryCodec.toBytes(submitPlayerId);
 			packet.upsert = upsert;
 			packet.delete = delete;
+			packet.playersSequence = playersSequence;
 			sendPacket(packet);
 			updateObjectLivenessAfterPatch(lastPlayerObjectLivenessMs, upsert.keySet(), delete, sentAt);
 			lastSentPlayersSnapshot.clear();
@@ -1046,6 +1108,9 @@ public class NetworkManager {
 		}
 		try {
 			ProtocolPackets.SourceStateClearPacket packet = new ProtocolPackets.SourceStateClearPacket();
+			if (uplinkMovementDatagramAccepted && (scopes.isEmpty() || scopes.contains("players"))) {
+				packet.playersSequence = ++playersReportSequence;
+			}
 			packet.submitPlayerId = UuidBinaryCodec.toBytes(submitPlayerId);
 			packet.scopes = scopes;
 			sendPacketUnlocked(packet);
@@ -1452,7 +1517,13 @@ public class NetworkManager {
 			if (!isCurrentConnectionAttempt(attemptId)) {
 				return;
 			}
-			applyPatch((ProtocolPackets.PatchInboundPacket) decoded.packet);
+			ProtocolPackets.PatchInboundPacket packet = (ProtocolPackets.PatchInboundPacket) decoded.packet;
+			Map<String, Object> upserts = objectMap(objectMap(packet.players).get("upsert"));
+			PlayerPatchChange change = applyPlayerPatchUpserts(upserts, validMovementTime(packet.serverTime), true);
+			if (change.remotePlayersChanged()) {
+				publishRemotePlayerSnapshots();
+				inboundStateEpoch++;
+			}
 		});
 	}
 
@@ -1624,10 +1695,11 @@ public class NetworkManager {
 		Map<String, Object> players = objectMap(packet.players);
 		if (packet.players != null) {
 			Map<UUID, Map<String, Object>> previousPlayerData = Map.copyOf(remotePlayerDataCache);
-			Map<UUID, RemotePlayerInfo> latestRemotePlayers = parseRemotePlayers(players, true);
+			Map<UUID, RemotePlayerInfo> latestRemotePlayers = parseRemotePlayers(players, previousPlayerData, validMovementTime(packet.serverTime));
 			remotePlayersChanged = !remotePlayers.equals(latestRemotePlayers)
 					|| !previousPlayerData.equals(remotePlayerDataCache);
 			reconcileRemotePlayers(latestRemotePlayers);
+			playerMovementTimes.keySet().retainAll(latestRemotePlayers.keySet());
 		}
 
 		Map<String, Object> entities = objectMap(packet.entities);
@@ -1730,12 +1802,13 @@ public class NetworkManager {
 					UUID playerId = UUID.fromString(playerIdRaw);
 					remotePlayersChanged |= remotePlayers.remove(playerId) != null;
 					remotePlayerDataCache.remove(playerId);
+					playerMovementTimes.remove(playerId);
 				} catch (Exception ignored) {
 				}
 			}
 			Map<String, Object> upsert = objectMap(playersPatch.get("upsert"));
 			if (!upsert.isEmpty()) {
-				PlayerPatchChange change = applyPlayerPatchUpserts(upsert);
+				PlayerPatchChange change = applyPlayerPatchUpserts(upsert, validMovementTime(packet.serverTime), false);
 				remotePlayersChanged |= change.remotePlayersChanged();
 				lastSeenPlayersChanged |= change.lastSeenPlayersChanged();
 			}
@@ -2153,7 +2226,7 @@ public class NetworkManager {
 				LOGGER.warn("Disconnected from TeamViewRelay server via peer/application close. Status: {}, Reason: {}", statusCode, reason);
 			}
 			if (shouldReconnect && !reconnectSuppressedForVersionMismatch) {
-				scheduleReconnect();
+				scheduleReconnect(attemptId);
 			}
 		});
 	}
@@ -2189,6 +2262,14 @@ public class NetworkManager {
 				LOGGER.debug("Ignoring stale WebSocket failure callback for attempt {}", attemptId);
 				return;
 			}
+			if (!dependencyDownloadApproved && transport.pendingDownloadBytes(configGateway.getServerURL()) > 0) {
+				shouldReconnect = false;
+				connectionStage = ConnectionStage.DOWNLOAD_APPROVAL_REQUIRED;
+				invalidateConnectionAttempt(attemptId);
+				socket = null;
+				notifyConnectionStatusChanged(false);
+				return;
+			}
 			String failureReason = formatThrowableReason(error);
 			String failureCategory = classifyTransportFailure(error);
 			LOGGER.error("TeamViewRelay transport failure [{}]: {}", failureCategory, failureReason);
@@ -2205,7 +2286,7 @@ public class NetworkManager {
 			invalidateInboundRelayState();
 			notifyConnectionStatusChanged(false);
 			if (shouldReconnect) {
-				scheduleReconnect();
+				scheduleReconnect(attemptId);
 			}
 		});
 	}
@@ -2521,6 +2602,7 @@ public class NetworkManager {
 		handshakeSent = false;
 		handshakeCompleted = false;
 		uplinkMovementDatagramAccepted = false;
+		playersReportSequence = 0L;
 		downlinkMovementDatagramAccepted = false;
 		connectionStage = ConnectionStage.CONNECTING;
 		transportOpen = false;
@@ -3560,13 +3642,11 @@ public class NetworkManager {
 	}
 
 	private Map<UUID, RemotePlayerInfo> parseRemotePlayers(
-			Map<String, Object> players, boolean replaceCache) {
+			Map<String, Object> players, Map<UUID, Map<String, Object>> previousData, Double serverTime) {
 		Map<UUID, RemotePlayerInfo> newRemotePlayers = new HashMap<>();
 		String fallbackDimension = getCurrentDimension();
 
-		if (replaceCache) {
-			remotePlayerDataCache.clear();
-		}
+		remotePlayerDataCache.clear();
 
 		for (Map.Entry<String, Object> entry : players.entrySet()) {
 			try {
@@ -3577,16 +3657,22 @@ public class NetworkManager {
 				}
 				UUID playerId = UUID.fromString(playerIdStr);
 				Map<String, Object> mergedData = new HashMap<>();
-				if (!replaceCache && remotePlayerDataCache.containsKey(playerId)) {
-					mergedData.putAll(remotePlayerDataCache.get(playerId));
-				}
 				mergedData.putAll(actualData);
+				Double latestTime = playerMovementTimes.get(playerId);
+				if (serverTime != null && latestTime != null && serverTime < latestTime) {
+					Map<String, Object> previous = previousData.getOrDefault(playerId, Map.of());
+					for (String field : PLAYER_MOVEMENT_FIELDS) {
+						mergedData.remove(field);
+						if (previous.containsKey(field)) mergedData.put(field, previous.get(field));
+					}
+				}
 
 				RemotePlayerInfo info = buildRemotePlayerInfo(playerId, mergedData, fallbackDimension, playerIdStr);
 				if (info == null) {
 					continue;
 				}
 
+				recordMovementTime(playerId, serverTime);
 				remotePlayerDataCache.put(playerId, mergedData);
 				newRemotePlayers.put(playerId, info);
 			} catch (Exception e) {
@@ -3597,7 +3683,7 @@ public class NetworkManager {
 		return newRemotePlayers;
 	}
 
-	private PlayerPatchChange applyPlayerPatchUpserts(Map<String, Object> upserts) {
+	private PlayerPatchChange applyPlayerPatchUpserts(Map<String, Object> upserts, Double serverTime, boolean datagram) {
 		String fallbackDimension = getCurrentDimension();
 		boolean remoteChanged = false;
 		boolean lastSeenChanged = false;
@@ -3612,6 +3698,19 @@ public class NetworkManager {
 				UUID playerId = UUID.fromString(entry.getKey());
 				Map<String, Object> mergedData = new HashMap<>();
 				Map<String, Object> existing = remotePlayerDataCache.get(playerId);
+				Double latestTime = playerMovementTimes.get(playerId);
+				if (datagram && (existing == null || serverTime != null && latestTime != null && serverTime <= latestTime)) {
+					continue;
+				}
+				if (datagram || serverTime != null && latestTime != null && serverTime < latestTime) {
+					data = new HashMap<>(data);
+					if (datagram) {
+						data.keySet().retainAll(PLAYER_MOVEMENT_FIELDS);
+					} else {
+						data.keySet().removeAll(PLAYER_MOVEMENT_FIELDS);
+					}
+					if (data.isEmpty()) continue;
+				}
 				if (existing != null) {
 					mergedData.putAll(existing);
 				}
@@ -3623,18 +3722,31 @@ public class NetworkManager {
 					continue;
 				}
 
+				if (existing == null || data.keySet().stream().anyMatch(PLAYER_MOVEMENT_FIELDS::contains)) {
+					recordMovementTime(playerId, serverTime);
+				}
 				boolean rawDataChanged = !Objects.equals(existing, mergedData);
 				remotePlayerDataCache.put(playerId, mergedData);
 				RemotePlayerInfo previous = remotePlayers.put(playerId, info);
 				remoteChanged |= rawDataChanged || !Objects.equals(previous, info);
-				lastSeenChanged |= lastSeenPlayers.remove(playerId) != null;
-				lastSeenPlayerDataCache.remove(playerId.toString());
+				if (!datagram) {
+					lastSeenChanged |= lastSeenPlayers.remove(playerId) != null;
+					lastSeenPlayerDataCache.remove(playerId.toString());
+				}
 			} catch (Exception e) {
 				LOGGER.error("TeamViewRelay Network - Error applying player patch: {}", e.getMessage());
 			}
 		}
 		return remoteChanged || lastSeenChanged
 				? new PlayerPatchChange(remoteChanged, lastSeenChanged) : PlayerPatchChange.NONE;
+	}
+
+	private static Double validMovementTime(Double serverTime) {
+		return serverTime != null && Double.isFinite(serverTime) && serverTime > 0.0 ? serverTime : null;
+	}
+
+	private void recordMovementTime(UUID playerId, Double serverTime) {
+		if (serverTime != null) playerMovementTimes.merge(playerId, serverTime, Math::max);
 	}
 
 	private void applyDeltaFields(Map<String, Object> target, Map<String, Object> delta) {
@@ -4548,6 +4660,7 @@ public class NetworkManager {
 				: List.copyOf(remoteWaypointDataCache.keySet());
 		remotePlayers.clear();
 		remotePlayerDataCache.clear();
+		playerMovementTimes.clear();
 		remoteEntityDataCache.clear();
 		remoteWaypointDataCache.clear();
 		remoteBattleChunkDataCache.clear();

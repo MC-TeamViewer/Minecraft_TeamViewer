@@ -11,7 +11,8 @@ public enum ConfigPageId {
     WAYPOINT("screen.mc_teamviewer.waypoint_config.title"),
     WAYPOINT_SHAPE("screen.mc_teamviewer.waypoint_shape_config.title"),
     PACKET_CAPTURE("screen.mc_teamviewer.packet_capture.title"),
-    DEBUG_SETTINGS("screen.mc_teamviewer.debug_settings.title");
+    DEBUG_SETTINGS("screen.mc_teamviewer.debug_settings.title"),
+    QUIC_DOWNLOAD("screen.mc_teamviewer.quic_download.title");
 
     private final String titleKey;
 

@@ -24,9 +24,19 @@ public final class SchemeRoutingTransportProcess implements TransportProcess {
 
     @Override
     public SocketProcess connect(String uri, TransportOptions options, TransportListener listener) {
-        TransportProcess process = uri != null && uri.regionMatches(true, 0, QUIC_SCHEME, 0, QUIC_SCHEME.length())
-                ? quicProcess
-                : webSocketProcess;
-        return process.connect(uri, options, listener);
+        return process(uri).connect(uri, options, listener);
+    }
+
+    @Override
+    public long pendingDownloadBytes(String uri) {
+        return process(uri).pendingDownloadBytes(uri);
+    }
+
+    private TransportProcess process(String uri) {
+        return usesQuic(uri) ? quicProcess : webSocketProcess;
+    }
+
+    public static boolean usesQuic(String uri) {
+        return uri != null && uri.regionMatches(true, 0, QUIC_SCHEME, 0, QUIC_SCHEME.length());
     }
 }

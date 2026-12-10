@@ -1,7 +1,7 @@
 # TeamViewRelay Mod
 
 TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野、实体、战术报点和共享路标。
-当前发布版本为 `v0.10.0-alpha.10-proto0.9.0`。实际验证的运行范围如下：
+本仓库版本为 `v0.10.0-alpha.11-proto0.9.0`。支持范围如下：
 
 | 安装产物 | Loader | 可运行的 Minecraft 版本 |
 | --- | --- | --- |
@@ -79,6 +79,11 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 | `1.18`–`1.20.4` | Java 17 |
 | `1.20.5`–`1.21.11` | Java 21 |
 | `26.1`–`26.2` | Java 25 |
+
+从 `v0.10.0-alpha.11` 起，每个包都有内嵌版和文件名带 `QUIC-On-Demand` 的按需版，二选一安装。内嵌版的
+QUIC 依赖覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。按需版首次连接 `quic://` 时，在配置页
+点击「连接」，查看下载量和来源后点击「下载并连接」。校验通过的依赖会保存在本地，后续连接直接复用。
+使用 `ws://` 或 `wss://` 时可直接连接。
 
 Fabric Loader、Fabric API 和 NeoForge 的精确下限由
 [`gradle/minecraft-versions.properties`](gradle/minecraft-versions.properties) 锁定，并写入对应
@@ -311,8 +316,8 @@ task check-fabric-runtime RUNTIME=1.21
 
 - Minecraft 支持范围以 `gradle/minecraft-versions.properties` 为唯一来源；运行
   `python3 scripts/minecraft_targets.py list-fabric`、`list-neoforge` 或 `list-official` 查询
-- Mod：`v0.8.7-proto0.7.1`
-- 协议版本：`0.7.1`
+- Mod：`v0.10.0-alpha.11-proto0.9.0`
+- 协议版本：`0.9.0`
 - 最低兼容协议版本：`0.6.1`
 
 子模块与协议仓库：

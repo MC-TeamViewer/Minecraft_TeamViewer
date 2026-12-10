@@ -60,6 +60,7 @@ public final class ConfigUiSession implements ConfigUiController {
             case WAYPOINT_SHAPE -> waypointShapePage(width, height);
             case PACKET_CAPTURE -> packetCapturePage(width, height);
             case DEBUG_SETTINGS -> debugSettingsPage(width, height);
+            case QUIC_DOWNLOAD -> quicDownloadPage(width, height);
         };
     }
 
@@ -102,7 +103,14 @@ public final class ConfigUiSession implements ConfigUiController {
                 yield ConfigUiAction.closeToParent();
             }
             case "AUTO_CONNECT" -> toggleAutoConnect();
-            case "CONNECT" -> connect();
+            case "CONNECT" -> pendingQuicDownloadBytes() > 0
+                    ? ConfigUiAction.open(ConfigPageId.QUIC_DOWNLOAD) : connect();
+            case "CONFIRM_QUIC_DOWNLOAD" -> {
+                if (currentPage != ConfigPageId.QUIC_DOWNLOAD) yield ConfigUiAction.stay();
+                if (pendingQuicDownloadBytes() > 0) control.getNetworkManager().approveDependencyDownload();
+                connect();
+                yield ConfigUiAction.closeToParent();
+            }
             case "DISCONNECT" -> disconnect();
             case "SHOW_BOXES" -> toggle(config.isShowBoxes(), config::setShowBoxes);
             case "SHOW_LINES" -> toggle(config.isShowLines(), config::setShowLines);
@@ -745,6 +753,28 @@ public final class ConfigUiSession implements ConfigUiController {
         return ConfigUiAction.stay();
     }
 
+    private long pendingQuicDownloadBytes() {
+        String uri = value(SERVER_URL).trim();
+        return control.getNetworkManager().pendingDependencyDownloadBytes(
+                uri.isEmpty() ? config.getServerURL() : uri);
+    }
+
+    private ConfigPageView quicDownloadPage(int width, int height) {
+        int x = (width - 240) / 2;
+        int y = height / 2;
+        String size = String.format(Locale.ROOT, "%.1f", pendingQuicDownloadBytes() / 1048576.0);
+        ConfigPageId page = ConfigPageId.QUIC_DOWNLOAD;
+        return new ConfigPageView(page, tr(page.titleKey()), y - 54, List.of(
+                ConfigControlView.text(QUIC_DOWNLOAD_SIZE, new UiRect(x, y - 22, 240, LABEL_HEIGHT),
+                        UiText.translatable("screen.mc_teamviewer.quic_download.size", UiText.literal(size)),
+                        null, 0xFFFFFF, true, ConfigControlView.TextAlignment.CENTER),
+                ConfigControlView.text(QUIC_DOWNLOAD_SOURCE, new UiRect(x, y - 6, 240, LABEL_HEIGHT),
+                        tr("screen.mc_teamviewer.quic_download.source"),
+                        null, 0xFFFFFF, true, ConfigControlView.TextAlignment.CENTER),
+                button(CONFIRM_QUIC_DOWNLOAD, x, y + 18, 118, "screen.mc_teamviewer.quic_download.confirm", null),
+                button(BACK, x + 122, y + 18, 118, "gui.cancel", null)));
+    }
+
     private ConfigUiAction connect() {
         saveRoot();
         if (control.isEnabled()) {
@@ -947,6 +977,7 @@ public final class ConfigUiSession implements ConfigUiController {
         return switch (stage) {
             case CONNECTED -> "connection.status.connected";
             case CONNECTING -> "connection.status.connecting";
+            case DOWNLOAD_APPROVAL_REQUIRED -> "connection.status.quic_download";
             case CONNECTED_HANDSHAKING -> "connection.status.connected_handshaking";
             case FAILED -> "connection.status.failed";
             case DISCONNECTED -> "connection.status.disconnected";
@@ -956,7 +987,7 @@ public final class ConfigUiSession implements ConfigUiController {
     private static int statusColor(NetworkManager.ConnectionStage stage) {
         return switch (stage) {
             case CONNECTED -> 0x00FF00;
-            case CONNECTING -> 0xFFFF55;
+            case CONNECTING, DOWNLOAD_APPROVAL_REQUIRED -> 0xFFFF55;
             case CONNECTED_HANDSHAKING -> 0x55FFFF;
             case FAILED -> 0xFFAA00;
             case DISCONNECTED -> 0xFF0000;

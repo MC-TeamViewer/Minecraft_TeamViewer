@@ -109,6 +109,7 @@ public final class ProtocolPackets {
 	}
 
 	public static class SnapshotFullInboundPacket extends BaseInboundPacket {
+		public Double serverTime;
 		public Map<String, Object> players;
 		public Map<String, Object> entities;
 		public Map<String, Object> waypoints;
@@ -118,6 +119,7 @@ public final class ProtocolPackets {
 	}
 
 	public static class PatchInboundPacket extends BaseInboundPacket {
+		public Double serverTime;
 		public Map<String, Object> players;
 		public Map<String, Object> entities;
 		public Map<String, Object> waypoints;
@@ -169,6 +171,7 @@ public final class ProtocolPackets {
 	}
 
 	public static class PlayersPatchPacket {
+		public long playersSequence;
 		public final String type = "players_patch";
 		public byte[] submitPlayerId;
 		public Map<String, Map<String, Object>> upsert;
@@ -207,6 +210,7 @@ public final class ProtocolPackets {
 	}
 
 	public static class SourceStateClearPacket {
+		public long playersSequence;
 		public final String type = "source_state_clear";
 		public byte[] submitPlayerId;
 		public List<String> scopes;

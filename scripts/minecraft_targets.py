@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import pathlib
 import re
 import shutil
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 
 
@@ -817,6 +820,88 @@ def artifact_build_dir(matrix: Matrix, loader: str, target: str) -> pathlib.Path
     return build_root / "libs" if target == matrix.properties[default_key] else build_root / target / "libs"
 
 
+QUIC_RESOURCES = "META-INF/teamviewer/quic/"
+
+
+def on_demand_artifact_name(name: str, mod_version: str) -> str:
+    return f"{name.removesuffix(f'-{mod_version}.jar')}-QUIC-On-Demand-{mod_version}.jar"
+
+
+def quic_runtime(archive: zipfile.ZipFile) -> str | None:
+    if QUIC_RESOURCES + "netty.properties" in archive.namelist():
+        return None
+    prefix = gradle_property("archives_base_name") + "-common-"
+    candidates = [
+        name for name in archive.namelist()
+        if name.startswith(("META-INF/jars/", "META-INF/jarjar/"))
+        and name.endswith(".jar")
+        and (base := pathlib.PurePosixPath(name).name).startswith((prefix, "fun.prof_chen." + prefix))
+        and not base.startswith(prefix + "sdk-")
+    ]
+    if len(candidates) != 1:
+        raise SystemExit(f"Expected one QUIC runtime in {archive.filename}, found {candidates}")
+    return candidates[0]
+
+
+def is_netty_jar(name: str) -> bool:
+    return name.startswith(QUIC_RESOURCES + "netty-") and name.endswith(".jar")
+
+
+def write_on_demand_jar(source: zipfile.ZipFile, output, runtime: str | None) -> None:
+    with zipfile.ZipFile(output, "w") as destination:
+        for entry in source.infolist():
+            if runtime is None and is_netty_jar(entry.filename):
+                continue
+            data = source.read(entry)
+            if entry.filename == runtime:
+                nested_output = io.BytesIO()
+                with zipfile.ZipFile(io.BytesIO(data)) as nested_source:
+                    write_on_demand_jar(nested_source, nested_output, None)
+                data = nested_output.getvalue()
+            destination.writestr(entry, data)
+
+
+def collect_release_jar(source: pathlib.Path) -> pathlib.Path:
+    directory = ROOT / "build-artifacts"
+    directory.mkdir(parents=True, exist_ok=True)
+    embedded = directory / source.name
+    on_demand = directory / on_demand_artifact_name(source.name, gradle_property("mod_version"))
+    with zipfile.ZipFile(source) as archive, tempfile.NamedTemporaryFile(dir=directory) as temporary:
+        write_on_demand_jar(archive, temporary, quic_runtime(archive))
+        shutil.copy2(temporary.name, on_demand)
+    shutil.copy2(source, embedded)
+    return embedded
+
+
+def verify_quic_pair(embedded: pathlib.Path, on_demand: pathlib.Path) -> None:
+    def entries(archive: zipfile.ZipFile, excluded) -> dict[str, tuple[int, int]]:
+        return {entry.filename: (entry.file_size, entry.CRC) for entry in archive.infolist()
+                if not excluded(entry.filename)}
+
+    def verify_runtime(full: zipfile.ZipFile, slim: zipfile.ZipFile) -> None:
+        required = {QUIC_RESOURCES + "teamviewer-quic-core.jar", QUIC_RESOURCES + "netty.properties"}
+        expected = {
+            QUIC_RESOURCES + line.split("=", 1)[0]
+            for line in full.read(QUIC_RESOURCES + "netty.properties").decode("ascii").splitlines()
+        }
+        actual = {name for name in full.namelist() if is_netty_jar(name)}
+        if not expected or expected != actual or not required.issubset(full.namelist()):
+            raise SystemExit(f"Incomplete embedded QUIC runtime in {embedded.name}")
+        if entries(full, is_netty_jar) != entries(slim, lambda name: False):
+            raise SystemExit(f"QUIC on-demand runtime differs from {embedded.name}")
+
+    with zipfile.ZipFile(embedded) as full, zipfile.ZipFile(on_demand) as slim:
+        runtime = quic_runtime(full)
+        if runtime is None:
+            verify_runtime(full, slim)
+        else:
+            if entries(full, lambda name: name == runtime) != entries(slim, lambda name: name == runtime):
+                raise SystemExit(f"QUIC on-demand artifact differs from {embedded.name}")
+            with (zipfile.ZipFile(io.BytesIO(full.read(runtime))) as full_runtime,
+                  zipfile.ZipFile(io.BytesIO(slim.read(runtime))) as slim_runtime):
+                verify_runtime(full_runtime, slim_runtime)
+
+
 def collect_artifact(matrix: Matrix, loader: str, target: str) -> pathlib.Path:
     target_profile = profile(matrix.properties, loader, target)
     artifact_name = target_profile["standalone_artifact"].replace(
@@ -826,11 +911,7 @@ def collect_artifact(matrix: Matrix, loader: str, target: str) -> pathlib.Path:
     if not source.is_file():
         available = sorted(path.name for path in source.parent.glob("*.jar")) if source.parent.is_dir() else []
         raise SystemExit(f"Expected artifact not found: {source}; available={available}")
-    destination_dir = ROOT / "build-artifacts"
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / artifact_name
-    shutil.copy2(source, destination)
-    return destination
+    return collect_release_jar(source)
 
 
 def universal_artifact_name(matrix: Matrix) -> str:
@@ -854,11 +935,7 @@ def collect_universal(matrix: Matrix) -> pathlib.Path:
     source = ROOT / "universal" / "build" / "libs" / artifact_name
     if not source.is_file():
         raise SystemExit(f"Expected universal artifact not found: {source}")
-    destination_dir = ROOT / "build-artifacts"
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / artifact_name
-    shutil.copy2(source, destination)
-    return destination
+    return collect_release_jar(source)
 
 
 def collect_neoforge_aio(matrix: Matrix) -> pathlib.Path:
@@ -866,11 +943,7 @@ def collect_neoforge_aio(matrix: Matrix) -> pathlib.Path:
     source = ROOT / "neoforge-aio" / "build" / "libs" / artifact_name
     if not source.is_file():
         raise SystemExit(f"Expected NeoForge AIO artifact not found: {source}")
-    destination_dir = ROOT / "build-artifacts"
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / artifact_name
-    shutil.copy2(source, destination)
-    return destination
+    return collect_release_jar(source)
 
 
 def prepare_build() -> None:
@@ -902,6 +975,8 @@ def verify_release_set(matrix: Matrix) -> list[pathlib.Path]:
     )
     expected.add(universal_artifact_name(matrix))
     expected.add(neoforge_aio_artifact_name(matrix))
+    variants = {name: on_demand_artifact_name(name, mod_version) for name in expected}
+    expected.update(variants.values())
     artifact_dir = ROOT / "build-artifacts"
     actual = {path.name for path in artifact_dir.glob("*.jar")} if artifact_dir.is_dir() else set()
     if actual != expected:
@@ -909,6 +984,8 @@ def verify_release_set(matrix: Matrix) -> list[pathlib.Path]:
     ambiguous = [name for name in actual if not ("-Fabric-" in name or "-NeoForge-" in name)]
     if ambiguous:
         raise SystemExit(f"Loader-ambiguous artifacts are forbidden: {ambiguous}")
+    for embedded, on_demand in sorted(variants.items()):
+        verify_quic_pair(artifact_dir / embedded, artifact_dir / on_demand)
     return [artifact_dir / name for name in sorted(expected)]
 
 

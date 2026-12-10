@@ -60,13 +60,14 @@
    `neoforge_version_range` 下限。不得把下一条 Minecraft 的 Loader 版本纳入范围。
 
    `task build` 必须验证 Fabric 的全部正式 runtime、所有 NeoForge 目标，并生成 Fabric 与 NeoForge
-   两个 All-in-One。不要把 `fabric/build/libs`、`neoforge/build/libs`、`build/adapter-artifacts` 或
+   两个 All-in-One。发布集校验逐对检查内嵌版与 `QUIC-On-Demand` 版，包括动态下载清单、
+   QUIC 适配核和其它 Jar 条目。不要把 `fabric/build/libs`、`neoforge/build/libs`、`build/adapter-artifacts` 或
    `build/neoforge-adapter-artifacts` 中的中间产物作为 Release 附件。
 
 4. 为最终发布文件生成校验和，并确认条目数与 Jar 数一致：
 
    ```bash
-   sha256sum build-artifacts/*.jar > build-artifacts/SHA256SUMS
+   (cd build-artifacts && sha256sum *.jar > SHA256SUMS && sha256sum --quiet --check SHA256SUMS)
    find build-artifacts -maxdepth 1 -name '*.jar' -type f | wc -l
    wc -l build-artifacts/SHA256SUMS
    ```

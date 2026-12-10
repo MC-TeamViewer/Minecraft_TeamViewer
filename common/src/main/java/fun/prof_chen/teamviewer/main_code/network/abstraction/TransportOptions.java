@@ -17,8 +17,15 @@ public record TransportOptions(
         boolean allowInsecureTls,
         String compressionSuite,
         boolean wsPlainNoDeflate,
-        String quicKeyLogPath
+        String quicKeyLogPath,
+        boolean dependencyDownloadApproved
 ) {
+    public TransportOptions(boolean useSystemProxy, boolean enableCompression, boolean allowInsecureTls,
+                            String compressionSuite, boolean wsPlainNoDeflate, String quicKeyLogPath) {
+        this(useSystemProxy, enableCompression, allowInsecureTls, compressionSuite, wsPlainNoDeflate,
+                quicKeyLogPath, false);
+    }
+
     public static final String SUITE_PLAIN = "plain";
     public static final String SUITE_ZSTD = "zstd";
     public static final String SUITE_ZSTD_DICT = "zstd-dict";

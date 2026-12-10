@@ -10,6 +10,9 @@ import fun.prof_chen.teamviewer.main_code.client.sdk.PluginRuntimeStatus;
 import fun.prof_chen.teamviewer.main_code.config.Config;
 import fun.prof_chen.teamviewer.main_code.model.RemotePlayerInfo;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.RuntimeGateway;
+import fun.prof_chen.teamviewer.main_code.network.abstraction.SocketProcess;
+import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportListener;
+import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportOptions;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportProcess;
 import fun.prof_chen.teamviewer.main_code.plugin.PluginManifest;
 import fun.prof_chen.teamviewer.main_code.plugin.PluginRuntimeAction;
@@ -85,6 +88,37 @@ class ConfigUiSessionTest {
         assertContains(session, ConfigPageId.DEBUG_SETTINGS,
                 ConfigControlId.OPEN_PACKET_CAPTURE, ConfigControlId.CYCLE_COMPRESSION_SUITE,
                 ConfigControlId.TOGGLE_WS_PLAIN_NO_DEFLATE);
+    }
+
+    @Test
+    void quicDownloadRequiresTheConfirmationAction() {
+        Config config = new Config();
+        config.setStoragePath(tempDir.resolve("quic-consent.json"));
+        FakeControl control = new FakeControl(config, List.of(), new TransportProcess() {
+            @Override
+            public long pendingDownloadBytes(String uri) {
+                return uri.startsWith("quic://") ? 5242880 : 0;
+            }
+
+            @Override
+            public SocketProcess connect(String uri, TransportOptions options, TransportListener listener) {
+                throw new AssertionError("The UI test does not start a connection");
+            }
+        });
+        ConfigUiSession session = new ConfigUiSession(control);
+        session.setText(ConfigControlId.SERVER_URL, "quic://localhost:8767");
+        assertEquals(ConfigPageId.QUIC_DOWNLOAD,
+                session.activate(ConfigPageId.ROOT, ConfigControlId.CONNECT).targetPage());
+        assertFalse(control.isEnabled());
+        session.activate(ConfigPageId.QUIC_DOWNLOAD, ConfigControlId.BACK);
+        assertEquals(5242880, control.network.pendingDependencyDownloadBytes("quic://localhost:8767"));
+        assertFalse(control.isEnabled());
+
+        session.activate(ConfigPageId.ROOT, ConfigControlId.CONNECT);
+        session.activate(ConfigPageId.QUIC_DOWNLOAD, ConfigControlId.CONFIRM_QUIC_DOWNLOAD);
+        assertEquals(0, control.network.pendingDependencyDownloadBytes("quic://localhost:8767"));
+        assertTrue(control.isEnabled());
+        assertEquals("quic://localhost:8767", config.getServerURL());
     }
 
     @Test
@@ -518,8 +552,7 @@ class ConfigUiSessionTest {
 
     private static final class FakeControl implements ClientControlGateway {
         private final Config config;
-        private final NetworkManager network = new NetworkManager(
-                new HashMap<UUID, RemotePlayerInfo>(), runtime(), (uri, options, listener) -> null);
+        private final NetworkManager network;
         private List<PluginSnapshot> plugins;
         private final Map<String, Object> changedSettings = new HashMap<>();
         private List<DisabledPluginSnapshot> disabledPlugins = List.of();
@@ -543,8 +576,13 @@ class ConfigUiSessionTest {
         }
 
         private FakeControl(Config config, List<PluginSnapshot> plugins) {
+            this(config, plugins, (uri, options, listener) -> null);
+        }
+
+        private FakeControl(Config config, List<PluginSnapshot> plugins, TransportProcess transport) {
             this.config = config;
             this.plugins = new ArrayList<>(plugins);
+            this.network = new NetworkManager(new HashMap<UUID, RemotePlayerInfo>(), runtime(), transport);
         }
 
         @Override

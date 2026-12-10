@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import zipfile
 
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -16,6 +17,30 @@ import minecraft_targets
 
 
 class MinecraftTargetsTest(unittest.TestCase):
+    def test_on_demand_artifact_removes_only_embedded_netty(self) -> None:
+        prefix = minecraft_targets.QUIC_RESOURCES
+        for nested in (None, "META-INF/jars/TeamViewRelay-common-vtest.jar",
+                       "META-INF/jarjar/fun.prof_chen.TeamViewRelay-common-vtest-neoforge-runtime.jar"):
+            with self.subTest(nested=nested), tempfile.TemporaryDirectory() as directory:
+                full = pathlib.Path(directory) / "full.jar"
+                slim = pathlib.Path(directory) / "slim.jar"
+                runtime = io.BytesIO()
+                with zipfile.ZipFile(runtime, "w") as archive:
+                    archive.writestr(prefix + "netty.properties", "netty-common-test.jar=4,hash\n")
+                    archive.writestr(prefix + "netty-common-test.jar", b"full")
+                    archive.writestr(prefix + "teamviewer-quic-core.jar", b"core")
+                    archive.writestr("runtime.txt", b"runtime")
+                if nested is None:
+                    full.write_bytes(runtime.getvalue())
+                else:
+                    with zipfile.ZipFile(full, "w") as archive:
+                        archive.writestr(nested, runtime.getvalue())
+                        archive.writestr("adapter.txt", b"adapter")
+                with zipfile.ZipFile(full) as archive:
+                    minecraft_targets.write_on_demand_jar(
+                        archive, slim, minecraft_targets.quic_runtime(archive))
+                minecraft_targets.verify_quic_pair(full, slim)
+
     def test_adapter_relocator_sources_are_not_hidden_by_build_ignore_rule(self) -> None:
         main_source = (
             minecraft_targets.ROOT

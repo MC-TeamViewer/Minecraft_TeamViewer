@@ -1,5 +1,5 @@
 version: v2
 
 plugins:
-  - remote: buf.build/protocolbuffers/java
+  - remote: buf.build/protocolbuffers/java:v36.1
     out: build/generated/source/proto/main/java
