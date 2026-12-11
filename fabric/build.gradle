@@ -154,6 +154,15 @@ fabricApi {
 }
 
 repositories {
+    // Loom publishes these coordinates only in its local Maven repositories.
+    withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repository ->
+        if (repository.url?.scheme in ["http", "https"]) {
+            repository.content {
+                excludeGroup "net.minecraft"
+                excludeGroupByRegex "remapped(\\..*)?"
+            }
+        }
+    }
     exclusiveContent {
         forRepository {
             maven {
