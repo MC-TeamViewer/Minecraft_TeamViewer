@@ -7,6 +7,10 @@ apply from: rootProject.file("gradle/adapter-source-layers.gradle")
 apply from: rootProject.file("gradle/minecraft-target-profiles.gradle")
 apply from: rootProject.file("gradle/multi-version-packaging.gradle")
 
+evaluationDependsOn(":common-sdk")
+evaluationDependsOn(":common")
+evaluationDependsOn(":client-bootstrap")
+
 def versionManifest = new Properties()
 rootProject.file("gradle/minecraft-versions.properties").withInputStream {
     versionManifest.load(it)

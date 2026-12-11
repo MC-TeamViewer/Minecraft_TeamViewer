@@ -4,6 +4,8 @@ plugins {
     id 'maven-publish'
 }
 
+evaluationDependsOn(":common-sdk")
+
 base {
     archivesName = "${project.archives_base_name}-common"
 }

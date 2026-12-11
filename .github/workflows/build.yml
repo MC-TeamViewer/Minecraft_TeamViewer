@@ -16,6 +16,7 @@ on:
       - 'client-bootstrap/**'
       - 'fabric-bootstrap/**'
       - 'fabric/**'
+      - 'minecraft-adapter/**'
       - 'neoforge/**'
       - 'neoforge-legacy/**'
       - 'neoforge-adapter/**'
@@ -40,6 +41,7 @@ on:
       - 'client-bootstrap/**'
       - 'fabric-bootstrap/**'
       - 'fabric/**'
+      - 'minecraft-adapter/**'
       - 'neoforge/**'
       - 'neoforge-legacy/**'
       - 'neoforge-adapter/**'
@@ -53,207 +55,184 @@ on:
       - 'Taskfile.yml'
       - 'scripts/**'
 
-jobs:
-  manifest:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      matrix: ${{ steps.targets.outputs.matrix }}
-      shared-java: ${{ steps.targets.outputs.shared-java }}
-      packaging-java: ${{ steps.targets.outputs.packaging-java }}
-      gradle-java: ${{ steps.targets.outputs.gradle-java }}
-      full-fabric-matrix: ${{ steps.targets.outputs.full-fabric-matrix }}
-      neoforge-runtime-matrix: ${{ steps.targets.outputs.neoforge-runtime-matrix }}
-    steps:
-      - uses: actions/checkout@v6
-      - name: Test target manifest tooling
-        shell: bash
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Validate target manifest
-        id: targets
-        shell: bash
-        run: |
-          python3 scripts/minecraft_targets.py list
-          echo "matrix=$(python3 scripts/minecraft_targets.py ci-matrix)" >> "$GITHUB_OUTPUT"
-          echo "shared-java=$(python3 scripts/minecraft_targets.py shared-java)" >> "$GITHUB_OUTPUT"
-          echo "packaging-java=$(python3 scripts/minecraft_targets.py packaging-java)" >> "$GITHUB_OUTPUT"
-          {
-            echo 'gradle-java<<EOF'
-            python3 scripts/minecraft_targets.py list-gradle-java
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-          echo "full-fabric-matrix=$(python3 scripts/minecraft_targets.py full-fabric-ci-matrix)" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "schedule" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            runtime_matrix="$(python3 scripts/minecraft_targets.py latest-neoforge-runtime-matrix)"
-          else
-            runtime_matrix='{"include":[]}'
-          fi
-          echo "neoforge-runtime-matrix=$runtime_matrix" >> "$GITHUB_OUTPUT"
+permissions:
+  contents: read
 
-  common-java17:
+env:
+  GRADLE_USER_HOME: ${{ github.workspace }}/build/ci-gradle
+  CI_GRADLE_CACHE_PATHS: |
+    build/ci-gradle/caches/modules-2
+    build/ci-gradle/wrapper/dists
+    build/ci-gradle/jdks
+
+jobs:
+  prepare:
     runs-on: ubuntu-latest
-    needs: manifest
-    permissions:
-      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      cache-key: ${{ steps.plan.outputs.cache-key }}
+      java: ${{ steps.plan.outputs.java }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           submodules: recursive
-      - name: Set up shared build environment
+      - name: Test CI and target tooling
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Plan target groups
+        id: plan
+        env:
+          CI_CACHE_INPUTS: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle', 'gradle/**', 'gradle.properties', '.github/workflows/build.yml', '.github/actions/ci-game-cache/action.yml', 'scripts/ci_build.py') }}
+        run: python3 scripts/ci_build.py plan
+      - name: Set up Java and Buf
         uses: ./.github/actions/setup-build
         with:
-          java-version: '${{ needs.manifest.outputs.shared-java }}'
-      - name: Test Java 17 shared runtime and bootstrap
+          java-version: ${{ steps.plan.outputs.java }}
+          gradle-cache: 'false'
+      - name: Restore Gradle dependencies
+        id: dependencies
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CI_GRADLE_CACHE_PATHS }}
+          key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache-key }}
+          restore-keys: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-
+      - name: Test and build shared Java 17 outputs
+        env:
+          SHARED_JAVA: ${{ steps.plan.outputs.shared-java }}
+        run: |
+          JAVA_HOME="$(printenv "JAVA_HOME_${SHARED_JAVA}_X64")"
+          export JAVA_HOME
+          bash scripts/retry_maven_429.sh ./gradlew --no-daemon --configure-on-demand \
+            :common:check :common:legacyGsonTest :common-sdk:build :client-bootstrap:build \
+            :fabric-bootstrap:build :prepareParallelBuild
+      - uses: ./.github/actions/ci-game-cache
+        with:
+          family: fabric
+          cache-key: ${{ steps.plan.outputs.cache-key }}
+          matrix: ${{ steps.plan.outputs.matrix }}
+          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
+          package-inputs: ${{ github.event_name != 'schedule' }}
+      - uses: ./.github/actions/ci-game-cache
+        with:
+          family: neoforge-modern
+          cache-key: ${{ steps.plan.outputs.cache-key }}
+          matrix: ${{ steps.plan.outputs.matrix }}
+          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
+      - uses: ./.github/actions/ci-game-cache
+        with:
+          family: neoforge-legacy
+          cache-key: ${{ steps.plan.outputs.cache-key }}
+          matrix: ${{ steps.plan.outputs.matrix }}
+          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
+      - name: Save Gradle dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CI_GRADLE_CACHE_PATHS }}
+          key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache-key }}
+      - name: Archive Gradle dependencies for this run
+        run: |
+          paths=()
+          while IFS= read -r path; do
+            if [[ -d "$path" ]]; then paths+=("$path"); fi
+          done <<< "$CI_GRADLE_CACHE_PATHS"
+          tar --zstd -cf build/ci-dependencies.tar.zst "${paths[@]}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: teamviewer-ci-dependencies
+          path: build/ci-dependencies.tar.zst
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+      - name: Pack shared outputs
         shell: bash
-        # Avoid configuring Fabric Loom, whose Gradle plugin itself requires Java 21.
-        run: ./gradlew --no-daemon --configure-on-demand :common:test :common:legacyGsonTest :common-sdk:build :client-bootstrap:build :fabric-bootstrap:build
+        run: |
+          paths=(common/build/classes/java/main common/build/resources/main
+                 common/build/libs common-sdk/build/classes/java/main common-sdk/build/libs
+                 client-bootstrap/build/classes/java/main client-bootstrap/build/libs
+                 fabric-bootstrap/build/classes/java/main fabric-bootstrap/build/libs
+                 neoforge-legacy/runtime-libs)
+          if [[ "${GITHUB_EVENT_NAME}" != schedule ]]; then
+            paths+=(fabric/build/processIncludeJars)
+          fi
+          tar -cf build/ci-shared.tar "${paths[@]}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: teamviewer-ci-shared
+          overwrite: true
+          path: build/ci-shared.tar
+          retention-days: 7
+          if-no-files-found: error
+      - name: Report preparation time and cache size
+        if: always()
+        run: du -sh build/ci-gradle/caches/modules-2 build/ci-shared.tar 2>/dev/null || true
 
   target-build:
+    name: Build ${{ matrix.id }}
     runs-on: ubuntu-latest
-    needs: manifest
-    permissions:
-      contents: read
+    needs: prepare
     strategy:
       fail-fast: false
       max-parallel: 8
-      matrix: ${{ fromJson(needs.manifest.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-build
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Set up target build environment
-        uses: ./.github/actions/setup-build
-        with:
-          java-version: '${{ needs.manifest.outputs.gradle-java }}'
-          setup-task: 'true'
-          cache-gradle-by-job: 'true'
-      - name: Build ${{ matrix.loader }} Minecraft ${{ matrix.minecraft }}
-        shell: bash
-        run: |
-          if [[ "${{ matrix.loader }}" == "fabric" ]]; then
-            bash scripts/retry_maven_429.sh task build-target TARGET="${{ matrix.minecraft }}"
-          else
-            bash scripts/retry_maven_429.sh task build-neoforge-target TARGET="${{ matrix.minecraft }}"
-          fi
-      - name: Upload standalone Jars
-        uses: actions/upload-artifact@v6
-        with:
-          name: team-view-relay-standalone-${{ matrix.loader }}-${{ matrix.minecraft }}
-          path: build-artifacts/*.jar
-          if-no-files-found: error
-      - name: Upload internal slim adapter
-        if: matrix.loader == 'fabric'
-        uses: actions/upload-artifact@v6
-        with:
-          name: team-view-relay-adapter-fabric-${{ matrix.minecraft }}
-          path: build/adapter-artifacts/*.jar
-          if-no-files-found: error
-      - name: Upload internal NeoForge adapter
-        if: matrix.loader == 'neoforge'
-        uses: actions/upload-artifact@v6
-        with:
-          name: team-view-relay-adapter-neoforge-${{ matrix.minecraft }}
-          path: build/neoforge-adapter-artifacts/*.jar
-          if-no-files-found: error
-
-  full-fabric-compatibility:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    needs: manifest
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJson(needs.manifest.outputs.full-fabric-matrix) }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Set up compatibility environment
-        uses: ./.github/actions/setup-build
-        with:
-          java-version: '${{ matrix.java }}'
-          setup-task: 'true'
-          cache-gradle-by-job: 'true'
-      - name: Compile exact Fabric runtime ${{ matrix.release }}
-        run: bash scripts/retry_maven_429.sh task check-fabric-runtime RUNTIME="${{ matrix.release }}"
-
-  full-neoforge-compatibility:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    needs: manifest
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix: ${{ fromJson(needs.manifest.outputs.neoforge-runtime-matrix) }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Set up NeoForge compatibility environment
-        uses: ./.github/actions/setup-build
-        with:
-          java-version: '${{ needs.manifest.outputs.gradle-java }}'
-          setup-task: 'true'
-          cache-gradle-by-job: 'true'
+          java-version: ${{ needs.prepare.outputs.java }}
+          setup-buf: 'false'
+          gradle-cache: 'false'
       - name: Ensure virtual display is available
-        shell: bash
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           if ! command -v xvfb-run >/dev/null; then
             sudo apt-get update
             sudo apt-get install --yes xvfb
           fi
-      - name: Build Minecraft ${{ matrix.minecraft }} with NeoForge ${{ matrix.neoforge_runtime }}
+      - uses: ./.github/actions/ci-restore
+        with:
+          family: ${{ matrix.family }}
+          cache-key: ${{ needs.prepare.outputs.cache-key }}
+      - name: Build and verify targets offline
         env:
-          TEAMVIEWER_RUN_TCK: '1'
-        run: >-
-          bash scripts/retry_maven_429.sh task check-neoforge-runtime TARGET="${{ matrix.minecraft }}"
-          NEOFORGE_RUNTIME="${{ matrix.neoforge_runtime }}"
+          CI_GROUP: ${{ toJSON(matrix) }}
+        run: bash scripts/ci_offline.sh python3 scripts/ci_build.py build
+      - name: Upload target artifacts
+        if: github.event_name != 'schedule' && hashFiles('build-artifacts/*.jar') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: teamviewer-ci-targets-${{ matrix.id }}
+          overwrite: true
+          path: |
+            build-artifacts/*.jar
+            build/adapter-artifacts/*.jar
+            build/neoforge-adapter-artifacts/*.jar
+          if-no-files-found: error
 
   universal-package:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    needs: [manifest, common-java17, target-build]
-    permissions:
-      contents: read
+    needs: [prepare, target-build]
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-build
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - name: Set up packaging environment
-        uses: ./.github/actions/setup-build
+          java-version: ${{ needs.prepare.outputs.java }}
+          setup-buf: 'false'
+          gradle-cache: 'false'
+      - uses: ./.github/actions/ci-restore
         with:
-          java-version: '${{ needs.manifest.outputs.packaging-java }}'
-      - name: Download standalone Jars
-        uses: actions/download-artifact@v7
+          cache-key: ${{ needs.prepare.outputs.cache-key }}
+      - uses: actions/download-artifact@v7
         with:
-          pattern: team-view-relay-standalone-*
-          path: build-artifacts
+          pattern: teamviewer-ci-targets-*
           merge-multiple: true
-      - name: Download slim adapters
-        uses: actions/download-artifact@v7
-        with:
-          pattern: team-view-relay-adapter-fabric-*
-          path: build/adapter-artifacts
-          merge-multiple: true
-      - name: Download NeoForge slim adapters
-        uses: actions/download-artifact@v7
-        with:
-          pattern: team-view-relay-adapter-neoforge-*
-          path: build/neoforge-adapter-artifacts
-          merge-multiple: true
-      - name: Package and verify All-in-One
-        shell: bash
+      - name: Package and verify All-in-One offline
         run: |
-          ./gradlew --no-daemon verifySourcePlanParity :universal:build :neoforge-aio:build
+          default_target="$(python3 scripts/minecraft_targets.py default-target)"
+          export JAVA_HOME="$(python3 scripts/minecraft_targets.py java-home "$default_target")"
+          bash scripts/ci_offline.sh ./gradlew --offline --no-daemon --configure-on-demand -Pparallel_target_build=true -Pci_prepared=true \
+            :verifySourcePlanParity :universal:build :neoforge-aio:build
           python3 scripts/minecraft_targets.py collect-universal
           python3 scripts/minecraft_targets.py collect-neoforge-aio
           python3 scripts/minecraft_targets.py verify-release-set
@@ -263,6 +242,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: team-view-relay-all-release-jars
+          overwrite: true
           path: |
             build-artifacts/*.jar
             build-artifacts/SHA256SUMS

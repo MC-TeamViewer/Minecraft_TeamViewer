@@ -33,7 +33,8 @@ def stop_process_group(process: subprocess.Popen[bytes]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--report", required=True, type=pathlib.Path)
+    report_path = os.environ.get("TEAMVIEWER_TCK_REPORT")
+    parser.add_argument("--report", default=report_path, required=report_path is None, type=pathlib.Path)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()

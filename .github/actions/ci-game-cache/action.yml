@@ -1,0 +1,85 @@
+name: Prepare game dependencies
+description: Restore or prefetch Minecraft dependencies for one loader.
+inputs:
+  family:
+    required: true
+    description: Loader and build kind.
+  cache-key:
+    required: true
+    description: Exact dependency cache key suffix.
+  matrix:
+    required: true
+    description: Planned target groups.
+  dependencies-hit:
+    required: true
+    description: Whether the shared Gradle dependency cache was restored.
+  package-inputs:
+    required: false
+    default: 'false'
+    description: Prepare the shared Fabric nested Jars for All-in-One packaging.
+runs:
+  using: composite
+  steps:
+    - name: Select game cache paths
+      id: paths
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: |
+        {
+          echo 'value<<EOF'
+          python3 scripts/ci_build.py cache-paths "$FAMILY"
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v5
+      id: game
+      with:
+        path: ${{ steps.paths.outputs.value }}
+        key: teamviewer-game-${{ runner.os }}-${{ runner.arch }}-${{ inputs.family }}-${{ inputs.cache-key }}
+        restore-keys: teamviewer-game-${{ runner.os }}-${{ runner.arch }}-${{ inputs.family }}-
+    - name: Preload game and target dependencies
+      if: steps.game.outputs.cache-hit != 'true' || inputs.dependencies-hit != 'true'
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+        CI_MATRIX: ${{ inputs.matrix }}
+      run: python3 scripts/ci_build.py prefetch "$FAMILY"
+    - name: Prepare All-in-One packaging inputs
+      if: inputs.package-inputs == 'true'
+      shell: bash
+      run: python3 scripts/ci_build.py package-inputs
+    - uses: actions/cache/save@v5
+      if: steps.game.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.paths.outputs.value }}
+        key: teamviewer-game-${{ runner.os }}-${{ runner.arch }}-${{ inputs.family }}-${{ inputs.cache-key }}
+    - name: Archive game dependencies for this run
+      shell: bash
+      env:
+        CACHE_PATHS: ${{ steps.paths.outputs.value }}
+      run: |
+        paths=()
+        while IFS= read -r path; do
+          if [[ -d "$path" ]]; then paths+=("$path"); fi
+        done <<< "$CACHE_PATHS"
+        tar --zstd -cf build/ci-game.tar.zst "${paths[@]}"
+    - uses: actions/upload-artifact@v6
+      with:
+        name: teamviewer-ci-game-${{ inputs.family }}
+        path: build/ci-game.tar.zst
+        retention-days: 7
+        compression-level: 0
+        overwrite: true
+        if-no-files-found: error
+    - name: Report size and free space for the next loader
+      shell: bash
+      env:
+        CACHE_PATHS: ${{ steps.paths.outputs.value }}
+      run: |
+        while IFS= read -r path; do
+          if [[ -d "$path" ]]; then
+            du -sh "$path"
+            rm -rf -- "$path"
+          fi
+        done <<< "$CACHE_PATHS"
+        rm build/ci-game.tar.zst

@@ -24,9 +24,9 @@ repositories {
         name = "NeoForged"
         url = "https://maven.neoforged.net/releases"
     }
-    mavenCentral {
-        content {
-            excludeGroup "net.neoforged"
+    withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repository ->
+        if (repository.url?.host in ["repo.maven.apache.org", "repo1.maven.org"]) {
+            repository.content { excludeModule "net.neoforged", "neoforge" }
         }
     }
 }

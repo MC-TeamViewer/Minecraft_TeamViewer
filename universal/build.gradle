@@ -5,6 +5,9 @@ plugins {
 apply from: rootProject.file("gradle/minecraft-target-profiles.gradle")
 apply from: rootProject.file("gradle/multi-version-packaging.gradle")
 
+evaluationDependsOn(":fabric-bootstrap")
+evaluationDependsOn(":client-bootstrap")
+
 def versionManifest = new Properties()
 rootProject.file("gradle/minecraft-versions.properties").withInputStream {
     versionManifest.load(it)
@@ -77,7 +80,9 @@ def sha256 = multiVersionPackaging.sha256File
 def generateUniversalMetadata = tasks.register("generateUniversalMetadata") {
     group = "build"
     description = "Generate Fabric and target metadata for the All-in-One container."
-    dependsOn(":common:jar", ":common-sdk:jar", ":fabric:processIncludeJars", ":fabric:remapAdapterJar")
+    if (!providers.gradleProperty("ci_prepared").isPresent()) {
+        dependsOn(":common:jar", ":common-sdk:jar", ":fabric:processIncludeJars", ":fabric:remapAdapterJar")
+    }
     inputs.files(adapterFiles)
     inputs.files(processedSharedFiles)
     inputs.file(rootProject.file("gradle/minecraft-versions.properties"))

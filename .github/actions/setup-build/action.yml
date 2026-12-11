@@ -17,6 +17,10 @@ inputs:
     description: Cache Gradle state separately for each matrix job.
     required: false
     default: 'false'
+  gradle-cache:
+    description: Restore or save Gradle state as part of this action.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -42,10 +46,10 @@ runs:
       with:
         java-version: ${{ inputs.java-version }}
         distribution: temurin
-        cache: ${{ inputs.cache-gradle-by-job != 'true' && 'gradle' || '' }}
+        cache: ${{ inputs.gradle-cache == 'true' && inputs.cache-gradle-by-job != 'true' && 'gradle' || '' }}
 
     - name: Set up Gradle cache
-      if: inputs.cache-gradle-by-job == 'true'
+      if: inputs.gradle-cache == 'true' && inputs.cache-gradle-by-job == 'true'
       uses: gradle/actions/setup-gradle@v5
 
     - name: Set up Task

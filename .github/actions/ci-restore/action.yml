@@ -1,0 +1,64 @@
+name: Restore prepared build inputs
+description: Restore the Gradle cache, game dependencies and shared outputs of this build.
+inputs:
+  family:
+    required: false
+    description: Loader and build kind.
+  cache-key:
+    required: true
+    description: Exact dependency cache key suffix.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v5
+      id: dependencies
+      with:
+        path: ${{ env.CI_GRADLE_CACHE_PATHS }}
+        key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+    - uses: actions/download-artifact@v7
+      if: steps.dependencies.outputs.cache-hit != 'true'
+      with:
+        name: teamviewer-ci-dependencies
+        path: build
+    - name: Extract archived Gradle dependencies
+      if: steps.dependencies.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        tar -xf build/ci-dependencies.tar.zst
+        rm build/ci-dependencies.tar.zst
+    - name: Select game cache paths
+      if: inputs.family != ''
+      id: paths
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: |
+        {
+          echo 'value<<EOF'
+          python3 scripts/ci_build.py cache-paths "$FAMILY"
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v5
+      if: inputs.family != ''
+      id: game
+      with:
+        path: ${{ steps.paths.outputs.value }}
+        key: teamviewer-game-${{ runner.os }}-${{ runner.arch }}-${{ inputs.family }}-${{ inputs.cache-key }}
+    - uses: actions/download-artifact@v7
+      if: inputs.family != '' && steps.game.outputs.cache-hit != 'true'
+      with:
+        name: teamviewer-ci-game-${{ inputs.family }}
+        path: build
+    - name: Extract archived game dependencies
+      if: inputs.family != '' && steps.game.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        tar -xf build/ci-game.tar.zst
+        rm build/ci-game.tar.zst
+    - uses: actions/download-artifact@v7
+      with:
+        name: teamviewer-ci-shared
+        path: build
+    - name: Restore shared outputs
+      shell: bash
+      run: tar -xf build/ci-shared.tar

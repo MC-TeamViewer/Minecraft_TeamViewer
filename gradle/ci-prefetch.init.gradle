@@ -1,0 +1,54 @@
+// Resolve build inputs without compiling the project's sources.
+gradle.beforeProject { project ->
+    def projectConfigurations = [
+        "fabric": ["compileClasspath", "runtimeClasspath", "clientCompileClasspath",
+                   "clientRuntimeClasspath", "testCompileClasspath", "testRuntimeClasspath",
+                   "mapPluginContracts", "journeyMapApiBundle"],
+        "neoforge": ["compileClasspath", "runtimeClasspath", "jarJar",
+                     "testCompileClasspath", "testRuntimeClasspath"],
+        "TeamViewRelay-NeoForge-Legacy": ["compileClasspath", "runtimeClasspath", "jarJar",
+                                         "testCompileClasspath", "testRuntimeClasspath"],
+        "universal": ["sharedNested"],
+        "neoforge-aio": ["compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"],
+        "adapter-relocator": ["compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath"]
+    ]
+    def configurationNames = projectConfigurations[project.name]
+    if (configurationNames == null) return
+
+    def prefetchClient = project.providers.gradleProperty("ci_prefetch_client").isPresent()
+    project.tasks.register("ciPrefetchDependencies") {
+        if (project.name == "neoforge") {
+            dependsOn("createMinecraftArtifacts")
+            if (prefetchClient) dependsOn("downloadAssets")
+        }
+        if (project.name == "TeamViewRelay-NeoForge-Legacy") {
+            dependsOn(project.tasks.matching { task ->
+                task.name.startsWith("selectRawArtifact") ||
+                        (prefetchClient && (task.name.endsWith("DownloadAssets") ||
+                                task.name.endsWith("ExtractNatives")))
+            })
+        }
+        doLast {
+            def names = configurationNames
+            if (prefetchClient) {
+                if (project.name == "neoforge") names += ["neoForgeConfigOnly"]
+                names += project.configurations.findAll { configuration ->
+                    configuration.canBeResolved &&
+                            configuration.name.toLowerCase(java.util.Locale.ROOT).contains("client")
+                }*.name
+            }
+            names.unique().each { name ->
+                def configuration = project.configurations.findByName(name)
+                if (configuration?.canBeResolved) {
+                    configuration.incoming.artifactView {
+                        componentFilter { component ->
+                            component instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier
+                        }
+                    }.files.each { artifact ->
+                        if (!artifact.isFile()) throw new GradleException("Missing dependency ${artifact}")
+                    }
+                }
+            }
+        }
+    }
+}

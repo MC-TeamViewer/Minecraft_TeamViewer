@@ -8,6 +8,8 @@ apply from: rootProject.file("gradle/adapter-source-layers.gradle")
 apply from: rootProject.file("gradle/minecraft-target-profiles.gradle")
 
 evaluationDependsOn(":fabric-bootstrap")
+evaluationDependsOn(":client-bootstrap")
+evaluationDependsOn(":common")
 
 def minecraftVersionProperties = new Properties()
 rootProject.file("gradle/minecraft-versions.properties").withInputStream {
@@ -163,10 +165,14 @@ repositories {
             includeGroup "info.journeymap"
         }
     }
-    maven {
-        name = "Modrinth"
-        url = "https://api.modrinth.com/maven"
-        content {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "Modrinth"
+                url = "https://api.modrinth.com/maven"
+            }
+        }
+        filter {
             includeGroup "maven.modrinth"
         }
     }
