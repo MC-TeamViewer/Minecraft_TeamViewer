@@ -152,9 +152,16 @@ fabricApi {
 }
 
 repositories {
-    maven {
-        name = "JourneyMap"
-        url = "https://jm.gserv.me/repository/maven-snapshots/"
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "JourneyMap"
+                url = "https://jm.gserv.me/repository/maven-snapshots/"
+            }
+        }
+        filter {
+            includeGroup "info.journeymap"
+        }
     }
     maven {
         name = "Modrinth"

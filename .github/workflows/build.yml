@@ -117,6 +117,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix: ${{ fromJson(needs.manifest.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
@@ -128,13 +129,14 @@ jobs:
         with:
           java-version: '${{ needs.manifest.outputs.gradle-java }}'
           setup-task: 'true'
+          cache-gradle-by-job: 'true'
       - name: Build ${{ matrix.loader }} Minecraft ${{ matrix.minecraft }}
         shell: bash
         run: |
           if [[ "${{ matrix.loader }}" == "fabric" ]]; then
-            task build-target TARGET="${{ matrix.minecraft }}"
+            bash scripts/retry_maven_429.sh task build-target TARGET="${{ matrix.minecraft }}"
           else
-            task build-neoforge-target TARGET="${{ matrix.minecraft }}"
+            bash scripts/retry_maven_429.sh task build-neoforge-target TARGET="${{ matrix.minecraft }}"
           fi
       - name: Upload standalone Jars
         uses: actions/upload-artifact@v6
@@ -165,6 +167,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix: ${{ fromJson(needs.manifest.outputs.full-fabric-matrix) }}
     steps:
       - uses: actions/checkout@v6
@@ -176,8 +179,9 @@ jobs:
         with:
           java-version: '${{ matrix.java }}'
           setup-task: 'true'
+          cache-gradle-by-job: 'true'
       - name: Compile exact Fabric runtime ${{ matrix.release }}
-        run: task check-fabric-runtime RUNTIME="${{ matrix.release }}"
+        run: bash scripts/retry_maven_429.sh task check-fabric-runtime RUNTIME="${{ matrix.release }}"
 
   full-neoforge-compatibility:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -187,6 +191,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix: ${{ fromJson(needs.manifest.outputs.neoforge-runtime-matrix) }}
     steps:
       - uses: actions/checkout@v6
@@ -198,6 +203,7 @@ jobs:
         with:
           java-version: '${{ needs.manifest.outputs.gradle-java }}'
           setup-task: 'true'
+          cache-gradle-by-job: 'true'
       - name: Ensure virtual display is available
         shell: bash
         run: |
@@ -209,7 +215,7 @@ jobs:
         env:
           TEAMVIEWER_RUN_TCK: '1'
         run: >-
-          task check-neoforge-runtime TARGET="${{ matrix.minecraft }}"
+          bash scripts/retry_maven_429.sh task check-neoforge-runtime TARGET="${{ matrix.minecraft }}"
           NEOFORGE_RUNTIME="${{ matrix.neoforge_runtime }}"
 
   universal-package:

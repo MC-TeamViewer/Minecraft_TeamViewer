@@ -13,6 +13,10 @@ inputs:
     description: Install go-task.
     required: false
     default: 'false'
+  cache-gradle-by-job:
+    description: Cache Gradle state separately for each matrix job.
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -38,7 +42,11 @@ runs:
       with:
         java-version: ${{ inputs.java-version }}
         distribution: temurin
-        cache: gradle
+        cache: ${{ inputs.cache-gradle-by-job != 'true' && 'gradle' || '' }}
+
+    - name: Set up Gradle cache
+      if: inputs.cache-gradle-by-job == 'true'
+      uses: gradle/actions/setup-gradle@v5
 
     - name: Set up Task
       if: inputs.setup-task == 'true'

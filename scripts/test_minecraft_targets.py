@@ -235,15 +235,14 @@ class MinecraftTargetsTest(unittest.TestCase):
         legacy_descriptor = pathlib.Path("resources/META-INF/mods.toml")
         modern_descriptor = pathlib.Path("resources/META-INF/neoforge.mods.toml")
         resource_pack = pathlib.Path("resources/pack.mcmeta")
-        self.assertIn(legacy_descriptor, legacy.entries)
-        self.assertNotIn(modern_descriptor, legacy.entries)
+        self.assertEqual(legacy.entries[modern_descriptor].path, modern.entries[modern_descriptor].path)
         self.assertIn(modern_descriptor, modern.entries)
         self.assertNotIn(legacy_descriptor, modern.entries)
         for target in matrix.neoforge:
             plan = minecraft_targets.source_plan(matrix, "neoforge", target)
             expected = (
                 {legacy_descriptor}
-                if target in matrix.neoforge_legacy
+                if target in ("1.20.2", "1.20.3", "1.20.4")
                 else {modern_descriptor}
             )
             actual = {descriptor for descriptor in (legacy_descriptor, modern_descriptor)

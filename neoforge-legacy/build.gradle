@@ -24,7 +24,11 @@ repositories {
         name = "NeoForged"
         url = "https://maven.neoforged.net/releases"
     }
-    mavenCentral()
+    mavenCentral {
+        content {
+            excludeGroup "net.neoforged"
+        }
+    }
 }
 
 def supportedTargets = versionManifest.getProperty("neoforge_legacy_targets")
@@ -56,6 +60,10 @@ def neoForgeVersion = neoForgeRuntimeOverride ?: profile("neoforge_version")
 def adapterVersion = profile("adapter_version")
 def adapterSourceLayout = resolveAdapterSourceLayers(
         file("../neoforge-adapter/src"), adapterVersion)
+def modernDescriptor = "META-INF/neoforge.mods.toml"
+def legacyDescriptor = "META-INF/mods.toml"
+def modDescriptor = adapterSourceLayout.file("resources/${modernDescriptor}") != null
+        ? modernDescriptor : legacyDescriptor
 def targetJavaRelease = profile("adapter_java_release").toInteger()
 def neoForgeModVersion = project.version.toString().replaceFirst(/^v(?=\d)/, "")
 def standaloneArtifactSuffix = "-{mod_version}.jar"
@@ -147,12 +155,14 @@ def prepareLegacyTckRuntime = tasks.register("prepareLegacyTckRuntime", Sync) {
 // single-module standalone Jar instead of creating a second isolated Mod source.
 if (adapterTckRuntime) {
     sourceSets.main.output.classesDirs.from(legacyTckRuntimeDirectory)
+    tasks.matching { it.name == "runClient" }.configureEach {
+        dependsOn(prepareLegacyTckRuntime)
+    }
 }
 
 runs {
     configureEach {
         modSource sourceSets.main
-        if (adapterTckRuntime) dependsOn(prepareLegacyTckRuntime.get())
         systemProperty "teamviewer.adapterTck.strict", "true"
     }
     client {
@@ -166,9 +176,10 @@ processResources {
     inputs.property("neoforge_version", neoForgeVersionRange)
     inputs.property("java_version", targetJavaRelease)
     filteringCharset = "UTF-8"
-    filesMatching("META-INF/mods.toml") {
+    filesMatching(modDescriptor) {
         expand(
                 mod_version: neoForgeModVersion,
+                fml_loader_version: "[1,)",
                 minecraft_version: minecraftVersionRange,
                 neoforge_version: neoForgeVersionRange,
                 java_version: targetJavaRelease)
@@ -279,7 +290,7 @@ tasks.register("verifyLegacyStandalone") {
         try {
             def names = entries.entries().collect { it.name } as Set
             [
-                    "META-INF/mods.toml",
+                    modDescriptor,
                     "META-INF/jarjar/metadata.json",
                     "pack.mcmeta",
                     "teamviewer-icon.png",
@@ -290,13 +301,14 @@ tasks.register("verifyLegacyStandalone") {
                     throw new GradleException("${archive.name} is missing ${required}")
                 }
             }
-            if (names.contains("META-INF/neoforge.mods.toml")) {
+            def unusedDescriptor = modDescriptor == modernDescriptor ? legacyDescriptor : modernDescriptor
+            if (names.contains(unusedDescriptor)) {
                 throw new GradleException(
-                        "Legacy NeoForge standalone must not contain the FML 4 descriptor")
+                        "${archive.name} contains an extra descriptor: ${unusedDescriptor}")
             }
             multiVersionPackaging.verifyNeoForgeResourcePack(
                     entries, "Legacy NeoForge standalone")
-            def descriptor = multiVersionPackaging.readZipText(entries, "META-INF/mods.toml")
+            def descriptor = multiVersionPackaging.readZipText(entries, modDescriptor)
             if (!descriptor.contains('loaderVersion="[1,)"')) {
                 throw new GradleException("Legacy NeoForge standalone must support its FML 1-3 runtime")
             }

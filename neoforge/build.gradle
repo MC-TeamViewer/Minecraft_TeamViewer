@@ -177,6 +177,7 @@ processResources {
     filesMatching("META-INF/neoforge.mods.toml") {
         expand(
                 mod_version: neoForgeModVersion,
+                fml_loader_version: "[4,)",
                 minecraft_version: minecraftVersionRange,
                 neoforge_version: neoForgeVersionRange,
                 java_version: targetJavaRelease)
