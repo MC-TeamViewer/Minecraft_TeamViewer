@@ -52,6 +52,7 @@ class CiBuildTest(unittest.TestCase):
         self.assertIn("-Pci_prefetch_client=true", online.command)
         self.assertIn(":ciPrefetchDependencies", online.command)
         self.assertIn("--offline", offline.command)
+        self.assertIn("--init-script", standalone.command)
         self.assertIn("neoforge-legacy", offline.command)
         self.assertIn("-Pneoforge_runtime_version=20.2.93", offline.command)
         self.assertNotEqual(online.label, standalone.label)

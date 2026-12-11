@@ -73,7 +73,8 @@ def gradle_job(matrix, entry, prefetch):
     runtime = entry.get("release") or entry.get("neoforge_runtime") or target
     label = f"{kind}-{loader}-{target}-{runtime}"
     command = ["./gradlew", "--no-daemon", "--configure-on-demand", "--max-workers=2", "-Pparallel_target_build=true",
-               f"--project-cache-dir={ROOT / 'build/parallel-project-cache' / label}"]
+               f"--project-cache-dir={ROOT / 'build/parallel-project-cache' / label}",
+               "--init-script", str(ROOT / "gradle/ci-prefetch.init.gradle")]
     if legacy:
         command += ["-p", "neoforge-legacy"]
     project = "" if legacy else f":{loader}"
@@ -81,8 +82,7 @@ def gradle_job(matrix, entry, prefetch):
     if kind in {"fabric-runtime", "neoforge-runtime"}:
         command += [f"-P{loader}_runtime_version={runtime}"]
     if prefetch:
-        command = ["bash", "scripts/retry_maven_429.sh", *command,
-                   "--init-script", str(ROOT / "gradle/ci-prefetch.init.gradle"), f"{project}:ciPrefetchDependencies"]
+        command = ["bash", "scripts/retry_maven_429.sh", *command, f"{project}:ciPrefetchDependencies"]
         if kind == "neoforge-runtime":
             command += ["-Pci_prefetch_client=true", "-Padapter_tck_runtime=true"]
     else:

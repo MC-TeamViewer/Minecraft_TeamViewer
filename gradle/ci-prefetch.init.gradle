@@ -15,6 +15,20 @@ gradle.beforeProject { project ->
     def configurationNames = projectConfigurations[project.name]
     if (configurationNames == null) return
 
+    if (project.name == "neoforge" && gradle.startParameter.offline) {
+        project.pluginManager.withPlugin("net.neoforged.moddev") {
+            def manifest = new File(gradle.gradleUserHomeDir,
+                    "caches/neoformruntime/artifacts/minecraft_launcher_manifest.json")
+            project.extensions.getByName("neoFormRuntime").launcherManifestUrl.set(manifest.toURI().toString())
+        }
+    }
+    if (project.name == "TeamViewRelay-NeoForge-Legacy") {
+        // UserDev defaults every version to the same asset-index.json file.
+        project.tasks.matching { it.name.endsWith("DownloadAssets") }.configureEach { task ->
+            task.assetIndex.set(task.versionJson.map { it.assetIndex.id })
+        }
+    }
+
     def prefetchClient = project.providers.gradleProperty("ci_prefetch_client").isPresent()
     project.tasks.register("ciPrefetchDependencies") {
         if (project.name == "neoforge") {
@@ -22,10 +36,10 @@ gradle.beforeProject { project ->
             if (prefetchClient) dependsOn("downloadAssets")
         }
         if (project.name == "TeamViewRelay-NeoForge-Legacy") {
+            // UserDev's testJunit needs client assets and natives even on a standalone build.
             dependsOn(project.tasks.matching { task ->
-                task.name.startsWith("selectRawArtifact") ||
-                        (prefetchClient && (task.name.endsWith("DownloadAssets") ||
-                                task.name.endsWith("ExtractNatives")))
+                task.name.startsWith("selectRawArtifact") || task.name.endsWith("DownloadAssets") ||
+                        task.name.endsWith("ExtractNatives")
             })
         }
         doLast {
