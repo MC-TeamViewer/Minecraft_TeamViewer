@@ -96,6 +96,16 @@ Loader 公开 Mod ID 分别为：Fabric `team-view-relay`、NeoForge `team_view_
 ./gradlew runClient
 ```
 
+## GitHub Actions 构建
+
+常规推送、PR 和定时检查不上传 Artifact。需要下载 CI 构建结果时，在手动运行
+`Team View Relay Mod CI` 时勾选 `upload_release_jars`，只保留通过校验的正式 Jar 和
+`SHA256SUMS`，有效期 1 天。此操作不会创建 Release。
+
+同一次构建在一台 runner 上依次处理 Fabric、现代 NeoForge 和旧版 NeoForge。
+每组先联网预取依赖，再离线编译和校验，完成后清理本组游戏文件。只有公共 Gradle
+依赖使用跨运行缓存。定时任务仍检查精确运行版本，不组装发布包。
+
 ## 开发与构建
 
 常用命令：

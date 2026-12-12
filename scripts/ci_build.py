@@ -1,7 +1,6 @@
 """Prepare and build the Minecraft matrices on GitHub Actions."""
 
 import argparse
-import hashlib
 import json
 import os
 import pathlib
@@ -13,7 +12,7 @@ import minecraft_targets as targets
 from parallel_build import BuildJob, require_shared_outputs, run_jobs
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# These are game dependencies. Gradle execution history stays on the runner.
+# Reclaim local game files after each loader, keeping shared Gradle dependencies.
 GAME_CACHE_PATHS = {
     "fabric": ["build/ci-gradle/caches/fabric-loom", ".gradle/loom-cache", "fabric/.gradle/loom-cache"],
     "neoforge-modern": ["build/ci-gradle/caches/neoformruntime"],
@@ -54,15 +53,11 @@ def matrix_plan(matrix, event):
 
 def write_plan(matrix, event):
     groups = matrix_plan(matrix, event)
-    plan = {"include": groups}
-    digest = hashlib.sha256(os.environ["CI_CACHE_INPUTS"].encode())
-    digest.update(json.dumps(plan, sort_keys=True).encode())
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print("matrix=" + json.dumps(plan, separators=(",", ":")), file=output)
-        print("cache-key=" + digest.hexdigest(), file=output)
+        print("matrix=" + json.dumps(groups, separators=(",", ":")), file=output)
         print("java<<EOF\n" + "\n".join(targets.gradle_java_versions(matrix)) + "\nEOF", file=output)
         print("shared-java=" + matrix.properties["shared_java_release"], file=output)
-    print(f"{sum(len(group['entries']) for group in groups)} targets in {len(groups)} jobs")
+    print(f"{sum(len(group['entries']) for group in groups)} targets in {len(groups)} groups")
 
 
 def gradle_job(matrix, entry, prefetch):
@@ -143,8 +138,10 @@ def package_inputs(matrix):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("plan", "prefetch", "build", "package-inputs", "cache-paths"))
-    parser.add_argument("selection", nargs="?")
+    parser.add_argument("selection", nargs="?", choices=GAME_CACHE_PATHS)
     args = parser.parse_args()
+    if args.command in {"prefetch", "build", "cache-paths"} and not args.selection:
+        parser.error(f"{args.command} requires a loader family")
     if args.command == "cache-paths":
         print("\n".join(GAME_CACHE_PATHS[args.selection]))
         return
@@ -153,14 +150,11 @@ def main():
         write_plan(matrix, os.environ["GITHUB_EVENT_NAME"])
     elif args.command == "package-inputs":
         package_inputs(matrix)
-    elif args.command == "prefetch":
-        groups = json.loads(os.environ["CI_MATRIX"])["include"]
-        entries = [entry for group in groups if group["family"] == args.selection for entry in group["entries"]]
-        if entries:
-            run_targets(matrix, entries, args.selection, prefetch=True)
     else:
-        group = json.loads(os.environ["CI_GROUP"])
-        run_targets(matrix, group["entries"], group["id"], prefetch=False)
+        for group in json.loads(os.environ["CI_MATRIX"]):
+            if group["family"] == args.selection:
+                run_targets(matrix, group["entries"], f"{args.command}/{group['id']}",
+                            prefetch=args.command == "prefetch")
 
 
 if __name__ == "__main__":

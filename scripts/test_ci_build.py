@@ -1,3 +1,5 @@
+import json
+import os
 import pathlib
 import unittest
 from unittest.mock import patch
@@ -9,6 +11,20 @@ import minecraft_targets as targets
 class CiBuildTest(unittest.TestCase):
     def setUp(self):
         self.matrix = targets.load_manifest()
+
+    def test_each_loader_builds_exactly_its_prefetched_groups(self):
+        groups = ci_build.matrix_plan(self.matrix, "push")
+        self.assertEqual({group["family"] for group in groups}, set(ci_build.GAME_CACHE_PATHS))
+        with patch.dict(os.environ, CI_MATRIX=json.dumps(groups)), patch.object(ci_build, "run_targets") as run:
+            for family in ci_build.GAME_CACHE_PATHS:
+                expected = [list(group["entries"]) for group in groups if group["family"] == family]
+                for command in ("prefetch", "build"):
+                    run.reset_mock()
+                    with patch("sys.argv", ["ci_build.py", command, family]):
+                        ci_build.main()
+                    self.assertEqual([call.args[1] for call in run.call_args_list], expected)
+                    self.assertTrue(all(call.kwargs["prefetch"] == (command == "prefetch")
+                                        for call in run.call_args_list))
 
     def test_push_groups_cover_every_standalone_once(self):
         groups = ci_build.matrix_plan(self.matrix, "push")

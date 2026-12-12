@@ -2,6 +2,11 @@ name: Team View Relay Mod CI
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_release_jars:
+        description: Upload verified release Jars and SHA256SUMS for one day
+        type: boolean
+        default: false
   schedule:
     - cron: '37 18 * * *'
   push:
@@ -66,12 +71,8 @@ env:
     build/ci-gradle/jdks
 
 jobs:
-  prepare:
+  build:
     runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      cache-key: ${{ steps.plan.outputs.cache-key }}
-      java: ${{ steps.plan.outputs.java }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -80,20 +81,17 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Plan target groups
         id: plan
-        env:
-          CI_CACHE_INPUTS: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle', 'gradle/**', 'gradle.properties', '.github/workflows/build.yml', '.github/actions/ci-game-cache/action.yml', 'scripts/ci_build.py') }}
         run: python3 scripts/ci_build.py plan
       - name: Set up Java and Buf
         uses: ./.github/actions/setup-build
         with:
           java-version: ${{ steps.plan.outputs.java }}
           gradle-cache: 'false'
-      - name: Restore Gradle dependencies
-        id: dependencies
-        uses: actions/cache/restore@v5
+      - name: Cache shared Gradle dependencies
+        uses: actions/cache@v5
         with:
           path: ${{ env.CI_GRADLE_CACHE_PATHS }}
-          key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache-key }}
+          key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle', 'gradle/**', 'gradle.properties') }}
           restore-keys: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-
       - name: Test and build shared Java 17 outputs
         env:
@@ -104,84 +102,6 @@ jobs:
           bash scripts/retry_maven_429.sh ./gradlew --no-daemon --configure-on-demand \
             :common:check :common:legacyGsonTest :common-sdk:build :client-bootstrap:build \
             :fabric-bootstrap:build :prepareParallelBuild
-      - uses: ./.github/actions/ci-game-cache
-        with:
-          family: fabric
-          cache-key: ${{ steps.plan.outputs.cache-key }}
-          matrix: ${{ steps.plan.outputs.matrix }}
-          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
-          package-inputs: ${{ github.event_name != 'schedule' }}
-      - uses: ./.github/actions/ci-game-cache
-        with:
-          family: neoforge-modern
-          cache-key: ${{ steps.plan.outputs.cache-key }}
-          matrix: ${{ steps.plan.outputs.matrix }}
-          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
-      - uses: ./.github/actions/ci-game-cache
-        with:
-          family: neoforge-legacy
-          cache-key: ${{ steps.plan.outputs.cache-key }}
-          matrix: ${{ steps.plan.outputs.matrix }}
-          dependencies-hit: ${{ steps.dependencies.outputs.cache-hit }}
-      - name: Save Gradle dependencies
-        if: steps.dependencies.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.CI_GRADLE_CACHE_PATHS }}
-          key: teamviewer-deps-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache-key }}
-      - name: Archive Gradle dependencies for this run
-        run: |
-          paths=()
-          while IFS= read -r path; do
-            if [[ -d "$path" ]]; then paths+=("$path"); fi
-          done <<< "$CI_GRADLE_CACHE_PATHS"
-          tar --zstd -cf build/ci-dependencies.tar.zst "${paths[@]}"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: teamviewer-ci-dependencies
-          path: build/ci-dependencies.tar.zst
-          retention-days: 7
-          compression-level: 0
-          overwrite: true
-          if-no-files-found: error
-      - name: Pack shared outputs
-        shell: bash
-        run: |
-          paths=(common/build/classes/java/main common/build/resources/main
-                 common/build/libs common-sdk/build/classes/java/main common-sdk/build/libs
-                 client-bootstrap/build/classes/java/main client-bootstrap/build/libs
-                 fabric-bootstrap/build/classes/java/main fabric-bootstrap/build/libs
-                 neoforge-legacy/runtime-libs)
-          if [[ "${GITHUB_EVENT_NAME}" != schedule ]]; then
-            paths+=(fabric/build/processIncludeJars)
-          fi
-          tar -cf build/ci-shared.tar "${paths[@]}"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: teamviewer-ci-shared
-          overwrite: true
-          path: build/ci-shared.tar
-          retention-days: 7
-          if-no-files-found: error
-      - name: Report preparation time and cache size
-        if: always()
-        run: du -sh build/ci-gradle/caches/modules-2 build/ci-shared.tar 2>/dev/null || true
-
-  target-build:
-    name: Build ${{ matrix.id }}
-    runs-on: ubuntu-latest
-    needs: prepare
-    strategy:
-      fail-fast: false
-      max-parallel: 8
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-build
-        with:
-          java-version: ${{ needs.prepare.outputs.java }}
-          setup-buf: 'false'
-          gradle-cache: 'false'
       - name: Ensure virtual display is available
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -189,45 +109,28 @@ jobs:
             sudo apt-get update
             sudo apt-get install --yes xvfb
           fi
-      - uses: ./.github/actions/ci-restore
-        with:
-          family: ${{ matrix.family }}
-          cache-key: ${{ needs.prepare.outputs.cache-key }}
-      - name: Build and verify targets offline
+      - name: Prefetch and verify each loader on this runner
         env:
-          CI_GROUP: ${{ toJSON(matrix) }}
-        run: bash scripts/ci_offline.sh python3 scripts/ci_build.py build
-      - name: Upload target artifacts
-        if: github.event_name != 'schedule' && hashFiles('build-artifacts/*.jar') != ''
-        uses: actions/upload-artifact@v6
-        with:
-          name: teamviewer-ci-targets-${{ matrix.id }}
-          overwrite: true
-          path: |
-            build-artifacts/*.jar
-            build/adapter-artifacts/*.jar
-            build/neoforge-adapter-artifacts/*.jar
-          if-no-files-found: error
+          CI_MATRIX: ${{ steps.plan.outputs.matrix }}
+        run: |
+          for family in fabric neoforge-modern neoforge-legacy; do
+            python3 scripts/ci_build.py prefetch "$family"
+            if [[ "$family" == fabric && "$GITHUB_EVENT_NAME" != schedule ]]; then
+              python3 scripts/ci_build.py package-inputs
+            fi
+            bash scripts/ci_offline.sh python3 scripts/ci_build.py build "$family"
 
-  universal-package:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    needs: [prepare, target-build]
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/setup-build
-        with:
-          java-version: ${{ needs.prepare.outputs.java }}
-          setup-buf: 'false'
-          gradle-cache: 'false'
-      - uses: ./.github/actions/ci-restore
-        with:
-          cache-key: ${{ needs.prepare.outputs.cache-key }}
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: teamviewer-ci-targets-*
-          merge-multiple: true
+            # Keep collected Jars and Loom's processed nested libraries for packaging.
+            paths="$(python3 scripts/ci_build.py cache-paths "$family")"
+            while IFS= read -r path; do rm -rf -- "$path"; done <<< "$paths"
+            case "$family" in
+              fabric) find fabric/build -mindepth 1 -maxdepth 1 ! -name processIncludeJars -exec rm -rf -- {} + ;;
+              neoforge-modern) rm -rf -- neoforge/build ;;
+              neoforge-legacy) rm -rf -- neoforge-legacy/build ;;
+            esac
+          done
       - name: Package and verify All-in-One offline
+        if: github.event_name != 'schedule'
         run: |
           default_target="$(python3 scripts/minecraft_targets.py default-target)"
           export JAVA_HOME="$(python3 scripts/minecraft_targets.py java-home "$default_target")"
@@ -239,9 +142,11 @@ jobs:
           cd build-artifacts
           sha256sum *.jar > SHA256SUMS
       - name: Upload official release Jars
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_release_jars
         uses: actions/upload-artifact@v6
         with:
           name: team-view-relay-all-release-jars
+          retention-days: 1
           overwrite: true
           path: |
             build-artifacts/*.jar

@@ -6,7 +6,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     build_env=()
     while IFS= read -r name; do
         case "$name" in
-            HOME|PATH|CI|CI_GROUP|GITHUB_ACTIONS|GRADLE_USER_HOME|JAVA_HOME|JAVA_HOME_*)
+            HOME|PATH|CI|CI_MATRIX|GITHUB_ACTIONS|GRADLE_USER_HOME|JAVA_HOME|JAVA_HOME_*)
                 build_env+=("$name=${!name}")
                 ;;
         esac
