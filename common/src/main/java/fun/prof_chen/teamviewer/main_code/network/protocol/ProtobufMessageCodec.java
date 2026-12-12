@@ -883,7 +883,8 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		for (LastSeenPlayerUpsert item : scope.getUpsertList()) {
 			if (!item.getId().isBlank()) {
 				Map<String, Object> data = lastSeenPlayerDataToMap(item.getData());
-				applyClearFields(data, item.getClearFieldsList());
+				// Last-seen upserts replace the record; null tombstones would change its digest.
+				item.getClearFieldsList().forEach(data::remove);
 				upsert.put(item.getId(), data);
 			}
 		}
@@ -912,6 +913,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		mapped.put("playerName", value.getPlayerName());
 		mapped.put("playerUUID", value.getPlayerUuid());
 		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
+		if (value.hasRelationOverride()) mapped.put("relationOverride", value.getRelationOverrideValue());
 		mapped.put("lastSeenAtUtcMs", value.getLastSeenAtUtcMs());
 		mapped.put("positionObservedAtUtcMs", value.getPositionObservedAtUtcMs());
 		mapped.put("offlineDetectedAtUtcMs", value.getOfflineDetectedAtUtcMs());
@@ -1013,6 +1015,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		if (value.hasPlayerName()) mapped.put("playerName", value.getPlayerName());
 		if (value.hasPlayerUuid()) mapped.put("playerUUID", value.getPlayerUuid());
 		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
+		if (value.hasRelationOverride()) mapped.put("relationOverride", value.getRelationOverrideValue());
 		if (value.hasHealth()) mapped.put("health", value.getHealth());
 		if (value.hasMaxHealth()) mapped.put("maxHealth", value.getMaxHealth());
 		if (value.hasArmor()) mapped.put("armor", value.getArmor());
@@ -1038,6 +1041,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		if (value.hasPlayerName()) mapped.put("playerName", value.getPlayerName());
 		if (value.hasPlayerUuid()) mapped.put("playerUUID", value.getPlayerUuid());
 		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
+		if (value.hasRelationOverride()) mapped.put("relationOverride", value.getRelationOverrideValue());
 		if (value.hasHealth()) mapped.put("health", value.getHealth());
 		if (value.hasMaxHealth()) mapped.put("maxHealth", value.getMaxHealth());
 		if (value.hasArmor()) mapped.put("armor", value.getArmor());

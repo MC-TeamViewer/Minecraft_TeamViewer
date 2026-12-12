@@ -837,6 +837,13 @@ public final class ClientCoordinator implements ClientControlGateway {
 		if (backend != null && !backend.automatic()) {
 			return resolvedRelation(backend.relation());
 		}
+		if (playerId != null) {
+			var online = networkManager.getRemotePlayerState().get(playerId);
+			var offline = online == null ? networkManager.getLastSeenPlayerState().get(playerId) : null;
+			if (online != null ? online.displayHostile() : offline != null && offline.displayHostile()) {
+				return resolvedRelation(PlayerRelation.ENEMY);
+			}
+		}
 		PlayerRelation local = playerRelationCoordinator == null
 				? null : playerRelationCoordinator.relation(playerId);
 		if (local != null) {

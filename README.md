@@ -204,6 +204,8 @@ Minecraft 26.1.2 + JourneyMap 6.0.5 的小地图只绘制当前视口内的 Rela
 标签，并把实时 Tab（优先）与历史记录交给本地“Tab 标签敌我识别”插件。插件的友军、敌军和中立结果会
 着色世界方框、追踪线、标签、JourneyMap 和 Xaero Minimap；Xaero World Map 的稳定 tracker API 只能投影位置。
 
+协议 `0.9.2` 起，在线和离线位置均优先采用逐玩家手动标记（包括中立），其次是可信位置源指定的敌军关系，再看自动识别结果。位置源指定只影响显示，不改变攻击保护。
+
 其他 Mod 可通过 Common SDK API v2 的 `TeamViewRelayApi.lastSeenPlayers()` 读取当前可见的不可变历史快照；
 旧协议客户端不会收到该数据范围，原有实时玩家同步不受影响。
 

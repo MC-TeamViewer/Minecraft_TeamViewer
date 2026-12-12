@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import fun.prof_chen.teamviewer.main_code.model.Position3D;
 import fun.prof_chen.teamviewer.main_code.model.RemotePlayerInfo;
 import fun.prof_chen.teamviewer.main_code.model.LastSeenPlayerInfo;
+import fun.prof_chen.teamviewer.main_code.network.proto.PlayerRelationKind;
 import fun.prof_chen.teamviewer.main_code.model.SharedWaypointInfo;
 import fun.prof_chen.teamviewer.main_code.model.BattleChunkRefData;
 import fun.prof_chen.teamviewer.main_code.client.model.TabPlayerSnapshot;
@@ -3870,7 +3871,11 @@ public class NetworkManager {
 			return null;
 		}
 		return new LastSeenPlayerInfo(playerId, new Position3D(x, y, z), dimension, name,
-				lastSeenAt, positionObservedAt, offlineDetectedAt);
+				lastSeenAt, positionObservedAt, offlineDetectedAt, displayHostile(data));
+	}
+
+	private static boolean displayHostile(Map<String, Object> data) {
+		return Objects.equals(data.get("relationOverride"), PlayerRelationKind.PLAYER_RELATION_KIND_HOSTILE_VALUE);
 	}
 
 	private RemotePlayerInfo buildRemotePlayerInfo(UUID playerId, Map<String, Object> mergedData,
@@ -3887,7 +3892,7 @@ public class NetworkManager {
 		String playerName = mergedData.get("playerName") == null ? fallbackName : String.valueOf(mergedData.get("playerName"));
 
 		Position3D position = new Position3D(x, y, z);
-		return new RemotePlayerInfo(playerId, position, dimension, playerName);
+		return new RemotePlayerInfo(playerId, position, dimension, playerName, displayHostile(mergedData));
 	}
 
 	private Double getAsDouble(Object value) {

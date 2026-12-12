@@ -148,6 +148,7 @@ class ProtobufRuntimeCompatibilityTest {
                 .setDimension("minecraft:overworld")
                 .setPositionSourceId("squaremap-source")
                 .setPlayerUuidSourceKind(PlayerUuidSourceKind.PLAYER_UUID_SOURCE_KIND_EXTERNAL_SOURCE)
+                .setRelationOverrideValue(3)
                 .setPositionSourceKind(PlayerPositionSourceKind.PLAYER_POSITION_SOURCE_KIND_EXTERNAL_SOURCE)
                 .setPositionSourceDisplayName("Squaremap")
                 .setPositionResolution(1.0)
@@ -164,6 +165,7 @@ class ProtobufRuntimeCompatibilityTest {
 
         assertEquals("squaremap-source", data.get("positionSourceId"));
         assertEquals("PLAYER_UUID_SOURCE_KIND_EXTERNAL_SOURCE", data.get("playerUuidSourceKind"));
+        assertEquals(3, data.get("relationOverride"));
         assertEquals("PLAYER_POSITION_SOURCE_KIND_EXTERNAL_SOURCE", data.get("positionSourceKind"));
         assertEquals("Squaremap", data.get("positionSourceDisplayName"));
         assertEquals(1.0, data.get("positionResolution"));

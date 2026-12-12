@@ -22,6 +22,7 @@ import fun.prof_chen.teamviewer.main_code.client.sdk.PluginRuntimeStatus;
 import fun.prof_chen.teamviewer.main_code.config.Config;
 import fun.prof_chen.teamviewer.main_code.model.Position3D;
 import fun.prof_chen.teamviewer.main_code.model.RemotePlayerInfo;
+import fun.prof_chen.teamviewer.main_code.model.LastSeenPlayerInfo;
 import fun.prof_chen.teamviewer.main_code.model.SharedWaypointInfo;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.RuntimeGateway;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportProcess;
@@ -173,6 +174,33 @@ class ClientCoordinatorTest {
         coordinator.onLeftPlaySession();
         network.marks.clear();
         assertFalse(coordinator.resolvePlayerRelation(remoteId).resolved());
+    }
+
+    @Test
+    void positionOverrideRespectsManualMarksAndOnlyAffectsDisplay() {
+        RecordingNetworkManager network = new RecordingNetworkManager();
+        UUID id = UUID.randomUUID();
+        var pos = new Position3D(1, 2, 3);
+        var coordinator = new ClientCoordinator(new Config(), network, new FakeGameClientBridge(snapshot(UUID.randomUUID())));
+        var interaction = coordinator.playerInteraction(id);
+        network.offline.put(id, new LastSeenPlayerInfo(id, pos, "world", "Steve", 1, 1, 2, true));
+        network.marks.put(id, new NetworkManager.PlayerMarkView(PlayerRelation.FRIENDLY, "manual"));
+        assertEquals(PlayerRelation.FRIENDLY, coordinator.resolvePlayerRelation(id).relation());
+        network.marks.remove(id);
+        assertEquals(PlayerRelation.ENEMY, coordinator.resolvePlayerRelation(id).relation());
+        network.online.put(id, new RemotePlayerInfo(id, pos, "world", "Steve"));
+        assertFalse(coordinator.resolvePlayerRelation(id).resolved());
+        network.offline.clear();
+        network.online.put(id, new RemotePlayerInfo(id, pos, "world", "Steve", true));
+        network.marks.put(id, new NetworkManager.PlayerMarkView(PlayerRelation.NEUTRAL, "manual"));
+        assertEquals(PlayerRelation.NEUTRAL, coordinator.resolvePlayerRelation(id).relation());
+        network.marks.remove(id);
+        assertEquals(PlayerRelation.ENEMY, coordinator.resolvePlayerRelation(id).relation());
+        assertEquals(interaction, coordinator.playerInteraction(id));
+        network.marks.put(id, new NetworkManager.PlayerMarkView(PlayerRelation.FRIENDLY, "auto"));
+        assertEquals(PlayerRelation.ENEMY, coordinator.resolvePlayerRelation(id).relation());
+        network.online.clear();
+        assertEquals(PlayerRelation.FRIENDLY, coordinator.resolvePlayerRelation(id).relation());
     }
 
     @Test
@@ -487,6 +515,10 @@ class ClientCoordinatorTest {
         private final List<Map<String, Map<String, Object>>> entityReports = new CopyOnWriteArrayList<>();
         private final List<List<Map<String, Object>>> tabReports = new ArrayList<>();
         private final Map<UUID, PlayerMarkView> marks = new HashMap<>();
+        private final Map<UUID, RemotePlayerInfo> online = new HashMap<>();
+        private final Map<UUID, LastSeenPlayerInfo> offline = new HashMap<>();
+        @Override public Map<UUID, RemotePlayerInfo> getRemotePlayerState() { return online; }
+        @Override public Map<UUID, LastSeenPlayerInfo> getLastSeenPlayerState() { return offline; }
         private List<Map.Entry<UUID, Map<String, Object>>> externalRelations = List.of();
 
         private RecordingNetworkManager() {

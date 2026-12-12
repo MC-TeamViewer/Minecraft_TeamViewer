@@ -11,7 +11,13 @@ public record LastSeenPlayerInfo(
         String name,
         long lastSeenAtUtcMs,
         long positionObservedAtUtcMs,
-        long offlineDetectedAtUtcMs) {
+        long offlineDetectedAtUtcMs,
+        boolean displayHostile) {
+    public LastSeenPlayerInfo(UUID uuid, Position3D position, String dimension, String name,
+                              long lastSeenAtUtcMs, long positionObservedAtUtcMs, long offlineDetectedAtUtcMs) {
+        this(uuid, position, dimension, name, lastSeenAtUtcMs, positionObservedAtUtcMs, offlineDetectedAtUtcMs, false);
+    }
+
     public LastSeenPlayerInfo {
         Objects.requireNonNull(uuid, "uuid");
         Objects.requireNonNull(position, "position");
