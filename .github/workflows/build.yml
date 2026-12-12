@@ -2,11 +2,6 @@ name: Team View Relay Mod CI
 
 on:
   workflow_dispatch:
-    inputs:
-      upload_release_jars:
-        description: Upload verified release Jars and SHA256SUMS for one day
-        type: boolean
-        default: false
   schedule:
     - cron: '37 18 * * *'
   push:
@@ -142,11 +137,10 @@ jobs:
           cd build-artifacts
           sha256sum *.jar > SHA256SUMS
       - name: Upload official release Jars
-        if: github.event_name == 'workflow_dispatch' && inputs.upload_release_jars
+        if: github.event_name != 'schedule'
         uses: actions/upload-artifact@v6
         with:
           name: team-view-relay-all-release-jars
-          retention-days: 1
           overwrite: true
           path: |
             build-artifacts/*.jar
