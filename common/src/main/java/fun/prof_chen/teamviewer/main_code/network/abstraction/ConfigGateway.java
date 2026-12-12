@@ -1,6 +1,8 @@
 package fun.prof_chen.teamviewer.main_code.network.abstraction;
 
 public interface ConfigGateway {
+    String DEFAULT_SERVER_URL = "ws://localhost:8765/";
+
     String getServerURL();
 
     void setServerURL(String serverURL);

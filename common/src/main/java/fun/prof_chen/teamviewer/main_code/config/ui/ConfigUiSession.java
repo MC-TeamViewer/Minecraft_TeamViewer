@@ -8,6 +8,7 @@ import fun.prof_chen.teamviewer.main_code.client.sdk.IntegrationRole;
 import fun.prof_chen.teamviewer.main_code.client.sdk.IntegrationSupportStatus;
 import fun.prof_chen.teamviewer.main_code.config.Config;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportOptions;
+import fun.prof_chen.teamviewer.main_code.network.transport.SchemeRoutingTransportProcess;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,6 +32,7 @@ public final class ConfigUiSession implements ConfigUiController {
     private final Config config;
     private final Map<ConfigControlId, String> textValues = new HashMap<>();
     private String originalUrl;
+    private boolean invalidUrl;
     private String originalRoomCode;
     private boolean originalAutoConnect;
     private boolean originalAllowInsecureTls;
@@ -67,6 +69,7 @@ public final class ConfigUiSession implements ConfigUiController {
     @Override
     public void setText(ConfigControlId id, String value) {
         if (id != null && value != null) {
+            if (id.equals(SERVER_URL) && !value.equals(value(id))) invalidUrl = false;
             textValues.put(id, value);
         }
     }
@@ -84,6 +87,10 @@ public final class ConfigUiSession implements ConfigUiController {
             return ConfigUiAction.stay();
         }
         if (id.isEntityRuleAction()) return activateEntityRuleAction(id);
+        if ((id.equals(CONNECT) || id.equals(SAVE_ROOT) || id.equals(CONFIRM_QUIC_DOWNLOAD)) && serverUrl().isEmpty()) {
+            invalidUrl = true;
+            return ConfigUiAction.stay();
+        }
         return switch (id.value()) {
             case "OPEN_DISPLAY" -> ConfigUiAction.open(ConfigPageId.DISPLAY);
             case "OPEN_NETWORK" -> ConfigUiAction.open(ConfigPageId.NETWORK);
@@ -107,7 +114,7 @@ public final class ConfigUiSession implements ConfigUiController {
                     ? ConfigUiAction.open(ConfigPageId.QUIC_DOWNLOAD) : connect();
             case "CONFIRM_QUIC_DOWNLOAD" -> {
                 if (currentPage != ConfigPageId.QUIC_DOWNLOAD) yield ConfigUiAction.stay();
-                if (pendingQuicDownloadBytes() > 0) control.getNetworkManager().approveDependencyDownload();
+                if (pendingQuicDownloadBytes() > 0) control.getNetworkManager().approveDependencyDownload(serverUrl());
                 connect();
                 yield ConfigUiAction.closeToParent();
             }
@@ -169,11 +176,17 @@ public final class ConfigUiSession implements ConfigUiController {
         return ConfigUiAction.closeToParent();
     }
 
-    public void saveRoot() {
+    private String serverUrl() {
         String url = value(SERVER_URL).trim();
-        if (!url.isEmpty()) {
-            config.setServerURL(url);
-        }
+        if (url.equals(originalUrl) && SchemeRoutingTransportProcess.valid(url)) return url;
+        return SchemeRoutingTransportProcess.normalizeInput(url);
+    }
+
+    public void saveRoot() {
+        String url = serverUrl();
+        if (url.isEmpty()) return;
+        config.setServerURL(url);
+        textValues.put(SERVER_URL, url);
         config.setRoomCode(value(ROOM_CODE).trim());
         config.setAllowInsecureTls(allowInsecureTls);
         config.save();
@@ -181,6 +194,7 @@ public final class ConfigUiSession implements ConfigUiController {
     }
 
     public void cancelRoot() {
+        invalidUrl = false;
         config.setServerURL(originalUrl);
         config.setRoomCode(originalRoomCode);
         config.setAutoConnectOnMultiplayerJoin(originalAutoConnect);
@@ -239,7 +253,7 @@ public final class ConfigUiSession implements ConfigUiController {
         int half = (componentWidth - 4) / 2;
         List<ConfigControlView> controls = new ArrayList<>();
         controls.add(field(SERVER_URL, x, y, componentWidth, "screen.mc_teamviewer.config.url",
-                "screen.mc_teamviewer.config.url_hint", null, 2048));
+                "screen.mc_teamviewer.config.url_hint", "screen.mc_teamviewer.config.url.tooltip", 2048));
         y += 30;
         controls.add(field(ROOM_CODE, x, y, half, "screen.mc_teamviewer.config.room_code",
                 "screen.mc_teamviewer.config.room_code_hint", null, 64));
@@ -285,12 +299,13 @@ public final class ConfigUiSession implements ConfigUiController {
             fills = List.of(new ConfigPageView.Fill(x, y + 20, x + componentWidth, y + 24, 0xFF334155),
                     new ConfigPageView.Fill(x, y + 20, x + filled, y + 24, 0xFF4ADE80));
         }
+        if (invalidUrl) status = tr("screen.mc_teamviewer.config.invalid_url");
         controls.add(ConfigControlView.text(CONNECTION_STATUS, new UiRect(x, y, componentWidth, HEIGHT), status,
                 stage == NetworkManager.ConnectionStage.FAILED
                         ? (isBlank(control.getNetworkManager().getLastConnectionError())
                         ? tr("screen.mc_teamviewer.config.unknown_error")
                         : UiText.literal(control.getNetworkManager().getLastConnectionError())) : null,
-                statusColor(stage), true, ConfigControlView.TextAlignment.CENTER));
+                invalidUrl ? 0xFF5555 : statusColor(stage), true, ConfigControlView.TextAlignment.CENTER));
         y += 30;
         controls.add(ConfigControlView.text(SAVE_HINT, new UiRect(x, y, componentWidth, HEIGHT),
                 tr("screen.mc_teamviewer.config.save_required_hint"), null, 0xFFAA00,
@@ -767,9 +782,7 @@ public final class ConfigUiSession implements ConfigUiController {
     }
 
     private long pendingQuicDownloadBytes() {
-        String uri = value(SERVER_URL).trim();
-        return control.getNetworkManager().pendingDependencyDownloadBytes(
-                uri.isEmpty() ? config.getServerURL() : uri);
+        return control.getNetworkManager().pendingDependencyDownloadBytes(serverUrl());
     }
 
     private ConfigPageView quicDownloadPage(int width, int height) {

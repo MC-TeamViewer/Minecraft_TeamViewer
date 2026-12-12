@@ -99,7 +99,7 @@ class ConfigUiSessionTest {
         FakeControl control = new FakeControl(config, List.of(), new TransportProcess() {
             @Override
             public long pendingDownloadBytes(String uri) {
-                return uri.startsWith("quic://") ? 5242880 : 0;
+                return uri.startsWith("quic://") ? 5242880 : uri.startsWith("https://") ? 1200000 : 0;
             }
 
             @Override
@@ -121,6 +121,12 @@ class ConfigUiSessionTest {
         assertEquals(0, control.network.pendingDependencyDownloadBytes("quic://localhost:8767"));
         assertTrue(control.isEnabled());
         assertEquals("quic://localhost:8767", config.getServerURL());
+        session.setText(ConfigControlId.SERVER_URL, "localhost:8766");
+        assertEquals(ConfigPageId.QUIC_DOWNLOAD,
+                session.activate(ConfigPageId.ROOT, ConfigControlId.CONNECT).targetPage());
+        session.activate(ConfigPageId.QUIC_DOWNLOAD, ConfigControlId.CONFIRM_QUIC_DOWNLOAD);
+        assertEquals("https://localhost:8766/", config.getServerURL());
+        assertEquals(0, control.network.pendingDependencyDownloadBytes(config.getServerURL()));
     }
 
     @Test
@@ -215,11 +221,28 @@ class ConfigUiSessionTest {
         session.setText(ConfigControlId.ROOM_CODE, "saved-room");
         session.setChecked(ConfigControlId.ALLOW_INSECURE_TLS, true);
         session.saveRoot();
-        assertEquals("ws://saved", config.getServerURL());
+        assertEquals("wss://saved/", config.getServerURL());
         assertEquals("saved-room", config.getRoomCode());
         assertTrue(config.isAllowInsecureTls());
         assertFalse(session.hasUnsavedRootChanges());
         assertTrue(tempDir.resolve("teamviewer.json").toFile().isFile());
+    }
+
+    @Test void legacyServerUrlMigrationIsAppliedOnlyOnce() throws Exception {
+        assertEquals("ws://localhost:8765/", new Config().getServerURL());
+        Path file = tempDir.resolve("migration.json");
+        java.nio.file.Files.writeString(file, "{\"serverURL\":\"https://old/mc-client?q=1\"}");
+        Config config = Config.load(file);
+        assertEquals("wss://old/mc-client?q=1", config.getServerURL());
+        ConfigUiSession ui = session(config);
+        ui.saveRoot();
+        assertEquals("wss://old/mc-client?q=1", Config.load(file).getServerURL());
+        ui.setText(ConfigControlId.SERVER_URL, "http://example.test:8766?suite=plain");
+        ui.saveRoot();
+        assertEquals("https://example.test:8766/?suite=plain", Config.load(file).getServerURL());
+        ui.setText(ConfigControlId.SERVER_URL, "ftp://invalid");
+        ui.activate(ConfigPageId.ROOT, ConfigControlId.CONNECT);
+        assertEquals("https://example.test:8766/?suite=plain", config.getServerURL());
     }
 
     @Test

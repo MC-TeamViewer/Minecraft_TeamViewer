@@ -45,7 +45,8 @@ public class Config implements ConfigGateway {
 
     private transient Path storagePath;
 
-    private String serverURL = "ws://localhost:8080/mc-client";
+    private int serverUrlVersion;
+    private String serverURL = DEFAULT_SERVER_URL;
     private String roomCode = "default";
     // New installs should not turn every retained offline record into a per-frame render candidate.
     // Existing saved values are intentionally preserved by Gson loading.
@@ -118,6 +119,10 @@ public class Config implements ConfigGateway {
                 return createWithStoragePath(configPath);
             }
             config.storagePath = configPath;
+            if (config.serverUrlVersion == 0 && config.serverURL != null) {
+                config.serverURL = config.serverURL.trim().replaceFirst("(?i)^https://", "wss://")
+                        .replaceFirst("(?i)^http://", "ws://");
+            }
             config.battleMapSourceId = config.getBattleMapSourceId();
             return config;
         } catch (Exception e) {
@@ -143,6 +148,7 @@ public class Config implements ConfigGateway {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
+            serverUrlVersion = 1;
             String content = GSON.toJson(this);
             Files.writeString(storagePath, content);
         } catch (IOException e) {

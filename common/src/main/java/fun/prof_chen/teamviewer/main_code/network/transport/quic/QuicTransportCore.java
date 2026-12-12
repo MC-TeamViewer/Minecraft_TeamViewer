@@ -16,9 +16,9 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.EventLoopGroup;
-import io.netty.util.ReferenceCountUtil;
 import io.netty.handler.codec.quic.QuicCongestionControlAlgorithm;
 import io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.netty.channel.nio.NioIoHandler;
@@ -26,6 +26,7 @@ import io.netty.channel.socket.DatagramChannel;
 import io.netty.channel.socket.nio.NioDatagramChannel;
 import io.netty.handler.codec.quic.Quic;
 import io.netty.handler.codec.quic.QuicChannel;
+import io.netty.handler.codec.quic.QuicDatagramExtensionEvent;
 import io.netty.handler.codec.quic.QuicClientCodecBuilder;
 import io.netty.handler.codec.quic.QuicSslContext;
 import io.netty.handler.codec.quic.QuicSslContextBuilder;
@@ -51,7 +52,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 裸 QUIC 门适配核,在 QuicTransportProcess 构造的 child-first ClassLoader
+ * QUIC / WebTransport 适配核,在 QuicTransportProcess 构造的 child-first ClassLoader
  * 内运行——本类(连同 netty 4.2 全套 bundle)不参与 relocation:quiche native
  * 的 JNI_OnLoad 用 RegisterNatives 按 {@code io/netty/handler/codec/quic/*}
  * 原名绑定,改名即断链;child-first 隔离则避免与 Minecraft 自带的 netty 4.1
@@ -64,7 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 优先):+zstd* 套下行帧载荷
  * 是连续 zstd 流的压缩块(解压后即 envelope,上行仍 plain)。datagram 选项
  * 已开启:上行位置 upsert 经裸 WireEnvelope datagram 上送(恒 plain);下行
- * movement datagram(alpha.10)仅 +zstd-dict 套消费,字典经门控流协商——
+ * movement datagram 按协商套消费,+zstd-dict 字典经门控流协商——
  * 服务端第 2 条单向流承载 DictOffer,装字典后经客户端第 1 条单向流(全连接
  * 唯一)回 DictReady,datagram 按「激活字典 → 前任字典 → 无字典单帧」解码,
  * 失败按丢包静默丢弃。系统代理对 QUIC 无语义,忽略。</p>
@@ -94,13 +95,17 @@ final class QuicTransportCore {
     /** 仅供 {@link QuicTransportProcess} 反射调用(跨 loader,getMethod 只见 public)。 */
     public static SocketProcess connect(String uri, TransportOptions options, TransportListener listener)
             throws Exception {
-        InetSocketAddress serverAddress = parseServerAddress(uri);
+        URI target = URI.create(uri.trim());
+        boolean wt = "https".equalsIgnoreCase(target.getScheme());
+        InetSocketAddress serverAddress = parseServerAddress(target, wt);
         checkConnectInterrupted();
         // ALPN 即压缩套:总开关关闭或 plain 套只报基础协议;其余按偏好报
         // 套内列表。服务端从客户端列表中择一,故列表即能力上界。
         String suite = TransportOptions.normalizeSuite(options.compressionSuite());
         String[] alpns;
-        if (!options.enableCompression() || TransportOptions.SUITE_PLAIN.equals(suite)) {
+        if (wt) {
+            alpns = new String[] {"h3"};
+        } else if (!options.enableCompression() || TransportOptions.SUITE_PLAIN.equals(suite)) {
             alpns = new String[] {ALPN};
         } else if (TransportOptions.SUITE_ZSTD.equals(suite)) {
             alpns = new String[] {ALPN_ZSTD, ALPN};
@@ -113,6 +118,7 @@ final class QuicTransportCore {
                 : new QuicTlsKeyLogWriter(Paths.get(options.quicKeyLogPath()));
         QuicSslContextBuilder sslBuilder = QuicSslContextBuilder.forClient()
                 .trustManager(options.allowInsecureTls() ? trustAllManager() : systemTrustManager())
+                .endpointIdentificationAlgorithm(options.allowInsecureTls() ? null : "HTTPS")
                 .applicationProtocols(alpns);
         // 调试开关:导出 TLS 解密密钥(SSLKEYLOGFILE 格式,供 Wireshark 解密
         // QUIC 抓包)。关闭时完全不挂回调,BoringSSL 不收集任何密钥材料;
@@ -130,7 +136,8 @@ final class QuicTransportCore {
                 // initialMaxStreamsUnidirectional 必须为服务端放开下行单向流配额:
                 // netty-quic 缺省为 0,不放开则服务端 open_uni 永久阻塞。
                 .handler(new QuicClientCodecBuilder()
-                        .sslContext(sslContext)
+                        .sslEngineProvider(channel -> sslContext.newEngine(channel.alloc(),
+                                serverAddress.getHostString(), serverAddress.getPort()))
                         .maxIdleTimeout(IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                         // datagram 上下行队列:上行位置通道(alpha.5)与下行
                         // movement datagram(alpha.10);收发均为尽力投递,不重传
@@ -153,7 +160,7 @@ final class QuicTransportCore {
             }
             checkConnectInterrupted();
             DatagramChannel udpChannel = (DatagramChannel) bindFuture.channel();
-            QuicSession session = new QuicSession(listener, udpChannel, keyLogWriter);
+            QuicSession session = new QuicSession(listener, udpChannel, keyLogWriter, wt ? target : null, options);
             session.start(serverAddress);
             started = true;
             return session;
@@ -174,15 +181,15 @@ final class QuicTransportCore {
         }
     }
 
-    private static InetSocketAddress parseServerAddress(String uri) {
-        URI parsed = URI.create(uri.trim());
+    private static InetSocketAddress parseServerAddress(URI parsed, boolean wt) {
         String host = parsed.getHost();
         int port = parsed.getPort();
         if (host == null || host.isBlank()) {
-            throw new IllegalArgumentException("QUIC URL is missing a host: " + uri);
+            throw new IllegalArgumentException("QUIC URL is missing a host");
         }
+        if (wt && port == -1) port = 443;
         if (port <= 0) {
-            throw new IllegalArgumentException("QUIC URL requires an explicit port: " + uri);
+            throw new IllegalArgumentException("QUIC URL requires an explicit port");
         }
         return new InetSocketAddress(host, port);
     }
@@ -220,7 +227,9 @@ final class QuicTransportCore {
      * onClosed(NetworkManager.disconnect 已自行处理断开状态);服务端关闭或
      * 传输故障分别回调 onClosed(应用错误码)/ onFailure。
      */
-    private static final class QuicSession implements SocketProcess {
+    static final class QuicSession implements SocketProcess {
+        private final WebTransportSession wt;
+        private volatile int maxDatagramLength;
         private final TransportListener listener;
         private final DatagramChannel udpChannel;
         private final QuicTlsKeyLogWriter keyLogWriter;
@@ -238,15 +247,10 @@ final class QuicTransportCore {
         private volatile QuicStreamChannel uplink;
         private volatile QuicStreamChannel doorUplink;
         private volatile ZstdStreamDecoder zstdDecoder;
-        private volatile long stateStreamId = -1;
-        private volatile long doorStreamId = -1;
-        private volatile QuicFrameCodec.Reassembler stateReassembler;
-        private volatile QuicFrameCodec.Reassembler doorReassembler;
-        private final long[] chunkWireBytes = new long[1];
-        private final java.util.concurrent.atomic.AtomicBoolean firstBytesLogged =
-                new java.util.concurrent.atomic.AtomicBoolean();
 
-        private QuicSession(TransportListener listener, DatagramChannel udpChannel, QuicTlsKeyLogWriter keyLogWriter) {
+        private QuicSession(TransportListener listener, DatagramChannel udpChannel, QuicTlsKeyLogWriter keyLogWriter,
+                            URI target, TransportOptions options) {
+            this.wt = target == null ? null : new WebTransportSession(this, target, options);
             this.listener = listener;
             this.udpChannel = udpChannel;
             this.keyLogWriter = keyLogWriter;
@@ -254,41 +258,59 @@ final class QuicTransportCore {
 
         void start(InetSocketAddress serverAddress) {
             Future<QuicChannel> connectFuture = QuicChannel.newBootstrap(udpChannel)
-                    .handler(new ChannelInboundHandlerAdapter() {
-                        @Override
-                        public void channelRead(ChannelHandlerContext context, Object msg) {
-                            if (msg instanceof QuicStreamChannel) {
-                                // 远端流通道必须继续向后传:QuicChannel pipeline
-                                // 尾部会 setupChannel(挂 streamHandler)+注册 child
-                                context.fireChannelRead(msg);
-                                return;
-                            }
-                            try {
-                                // 连接级 datagram(尽力投递):下行 movement
-                                // datagram(alpha.10)解码后上抛,解不开的
-                                // (含 bulk 心跳等非位置载荷)按丢包静默排空
-                                byte[] data = datagramBytes(msg);
-                                if (data != null && data.length > 0) {
-                                    byte[] envelope = decodeMovementDatagram(data);
-                                    if (envelope != null) {
-                                        listener.onMovementDatagram(envelope);
-                                    }
-                                }
-                            } finally {
-                                ReferenceCountUtil.release(msg);
-                            }
+                    .handler(new ChannelInitializer<QuicChannel>() {
+                        @Override protected void initChannel(QuicChannel channel) {
+                            if (wt != null) channel.pipeline().addLast(wt.handler());
+                            channel.pipeline().addLast(connectionHandler());
                         }
                     })
-                    .streamHandler(new ChannelInboundHandlerAdapter() {
-                        @Override
-                        public void channelActive(ChannelHandlerContext context) {
-                            // netty-quic 约定:child 注册后必须显式 read(),否则数据不传播
-                            dispatchAcceptedStream(context);
+                    .streamHandler(new ChannelInitializer<QuicStreamChannel>() {
+                        @Override protected void initChannel(QuicStreamChannel stream) {
+                            if (wt == null) dispatchAcceptedStream(stream.pipeline().context(this));
                         }
                     })
                     .remoteAddress(serverAddress)
                     .connect();
             connectFuture.addListener(this::onConnected);
+            udpChannel.eventLoop().schedule(() -> {
+                if (uplinkReady.getCount() != 0) fail("Transport handshake timed out", null);
+            }, CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        private ChannelInboundHandlerAdapter connectionHandler() {
+            return new ChannelInboundHandlerAdapter() {
+                @Override public void userEventTriggered(ChannelHandlerContext context, Object event) {
+                    if (event instanceof QuicDatagramExtensionEvent ext) maxDatagramLength = ext.maxLength();
+                    context.fireUserEventTriggered(event);
+                }
+
+                @Override public void channelInactive(ChannelHandlerContext context) {
+                    notifyClosed(0, "QUIC connection closed");
+                }
+
+                @Override public void exceptionCaught(ChannelHandlerContext context, Throwable error) {
+                    fail("QUIC connection error: " + error, error);
+                }
+
+                @Override public void channelRead(ChannelHandlerContext context, Object msg) {
+                    if (!(msg instanceof ByteBuf buffer)) {
+                        // Netty registers incoming streams at the tail of the connection pipeline.
+                        context.fireChannelRead(msg);
+                        return;
+                    }
+                    try {
+                        if (closed.get() || uplinkReady.getCount() != 0) return;
+                        if (wt != null && !WebTransportSession.consumeSessionId(buffer)) return;
+                        if (!buffer.isReadable()) return;
+                        byte[] data = new byte[buffer.readableBytes()];
+                        buffer.readBytes(data);
+                        byte[] envelope = decodeMovementDatagram(data);
+                        if (envelope != null) listener.onMovementDatagram(envelope);
+                    } finally {
+                        buffer.release();
+                    }
+                }
+            };
         }
 
         private void onConnected(Future<? super QuicChannel> future) {
@@ -297,8 +319,18 @@ final class QuicTransportCore {
                 return;
             }
             quicChannel = (QuicChannel) future.getNow();
+            if (closed.get()) {
+                quicChannel.close();
+                return;
+            }
             LOGGER.info("QUIC connection established: local={}",
                     udpChannel.localAddress());
+            // Netty completes the connect promise just before firing QuicDatagramExtensionEvent.
+            if (wt == null) quicChannel.eventLoop().execute(this::openUplink);
+        }
+
+        void openUplink() {
+            if (closed.get()) return;
             Future<QuicStreamChannel> uplinkFuture = quicChannel.createStream(
                     QuicStreamType.BIDIRECTIONAL,
                     new ChannelInboundHandlerAdapter() {
@@ -316,20 +348,18 @@ final class QuicTransportCore {
                 return;
             }
             uplink = (QuicStreamChannel) future.getNow();
+            if (closed.get()) return;
+            if (wt != null) WebTransportSession.prefix(uplink);
             byte[] backlog;
             while ((backlog = outboundBacklog.poll()) != null) {
                 writeUplink(backlog, backlog.length);
             }
             uplinkReady.countDown();
-            String alpn = quicChannel.sslEngine().getApplicationProtocol();
-            listener.onOpen(alpn == null ? "" : alpn);
+            listener.onOpen(wt == null ? negotiatedAlpn() : "webtransport; suite=" + wt.suite);
         }
 
-        /** 远端流的分发:第一条服务端单向流 = 应用下行,第二条(+zstd-dict) =
-         * 门控下行,其余一律关闭。netty-quic 实证:同时设置 handler 与
-         * streamHandler 时,streamHandler 不会挂到 child pipeline,远端流以
-         * QuicStreamChannel 消息形式送达连接级 handler——分发必须在此进行。 */
-        private void dispatchAcceptedStream(ChannelHandlerContext context) {
+        /** WT removes H3 streams and session IDs before counting application streams. */
+        void dispatchAcceptedStream(ChannelHandlerContext context) {
             QuicStreamChannel stream = (QuicStreamChannel) context.channel();
             boolean remoteUni = stream.type() == QuicStreamType.UNIDIRECTIONAL
                     && !stream.isLocalCreated();
@@ -337,7 +367,7 @@ final class QuicTransportCore {
                 installDownlinkPump(context);
                 return;
             }
-            if (remoteUni && ALPN_ZSTD_DICT.equals(negotiatedAlpn())
+            if (remoteUni && (wt != null || ALPN_ZSTD_DICT.equals(negotiatedAlpn()))
                     && doorDownlinkInstalled.compareAndSet(false, true)) {
                 installDoorControlPump(context);
                 return;
@@ -446,17 +476,25 @@ final class QuicTransportCore {
                             handleDoorFrame(payload);
                         }
                     } catch (IOException | RuntimeException error) {
-                        fail("door-control framing violation: " + error, error);
+                        doorError(context, error);
                     }
                 }
 
                 @Override
                 public void exceptionCaught(ChannelHandlerContext context, Throwable error) {
-                    fail("door-control stream error: " + error, error);
+                    doorError(context, error);
                 }
             });
             streamContext.channel().config().setAutoRead(true);
             streamContext.channel().read();
+        }
+
+        private void doorError(ChannelHandlerContext ctx, Throwable error) {
+            if (wt == null) fail("door-control stream error: " + error, error);
+            else {
+                LOGGER.warn("WebTransport dictionary control disabled", error);
+                ctx.close();
+            }
         }
 
         private void closeDecoder() {
@@ -470,21 +508,17 @@ final class QuicTransportCore {
 
         /** 读取协商的 ALPN 套(连接建立前为空串)。 */
         private String negotiatedAlpn() {
+            if (wt != null) return switch (wt.suite) {
+                case TransportOptions.SUITE_PLAIN -> ALPN;
+                case TransportOptions.SUITE_ZSTD -> ALPN_ZSTD;
+                default -> ALPN_ZSTD_DICT;
+            };
             QuicChannel channel = quicChannel;
             if (channel == null || channel.sslEngine() == null) {
                 return "";
             }
             String alpn = channel.sslEngine().getApplicationProtocol();
             return alpn == null ? "" : alpn;
-        }
-
-        private static byte[] datagramBytes(Object msg) {
-            if (msg instanceof ByteBuf buffer) {
-                byte[] data = new byte[buffer.readableBytes()];
-                buffer.readBytes(data);
-                return data;
-            }
-            return null;
         }
 
         /** 下行 movement datagram 解码分派:plain 原样透传;+zstd* 走
@@ -501,10 +535,7 @@ final class QuicTransportCore {
             return data;
         }
 
-        /** 门控下行流(服务端第 2 条单向流,+zstd-dict 套独有消费)的泵:
-         * {@code [varint][DoorControlFrame]} 分帧,DictOffer → 装字典 →
-         * 回 DictReady。分帧/protobuf 解析失败均属协议违规(与下行应用流
-         * 同一纪律):显式断连,不得静默等待。 */
+        /** DictOffer → 安装成功后回 DictReady,其它控制帧不影响位置同步。 */
         private void handleDoorFrame(byte[] payload) throws IOException {
             DoorControlFrame frame = DoorControlFrame.parseFrom(payload);
             if (!frame.hasDictOffer()) {
@@ -513,6 +544,7 @@ final class QuicTransportCore {
                 }
                 return;
             }
+            if (!ALPN_ZSTD_DICT.equals(negotiatedAlpn())) return;
             DatagramDictOffer offer = frame.getDictOffer();
             if (datagramDecoder.install(offer.getContent().toByteArray())) {
                 sendDictReady(offer.getDictionaryId());
@@ -545,6 +577,7 @@ final class QuicTransportCore {
                     .addListener(future -> {
                         if (future.isSuccess()) {
                             QuicStreamChannel created = (QuicStreamChannel) future.getNow();
+                            if (wt != null) WebTransportSession.prefix(created);
                             doorUplink = created;
                             created.writeAndFlush(Unpooled.wrappedBuffer(framed));
                         }
@@ -554,19 +587,21 @@ final class QuicTransportCore {
 
         @Override
         public boolean supportsDatagram() {
-            return true;
+            return maxDatagramLength > (wt == null ? 0 : 1);
         }
 
         @Override
         public boolean sendDatagram(byte[] payload) {
             QuicChannel channel = quicChannel;
-            if (closed.get() || payload.length == 0 || channel == null) {
+            if (closed.get() || payload.length == 0 || channel == null
+                    || payload.length > maxDatagramLength - (wt == null ? 0 : 1)) {
                 return false;
             }
             // datagram 自带边界,裸 WireEnvelope 直发(无 varint 分帧、恒 plain);
             // 与可靠流发送不同:入队即视为成功,后续写失败就是包丢失
             // (尽力投递语义),不重试、不触发断连
-            channel.writeAndFlush(Unpooled.wrappedBuffer(payload));
+            channel.writeAndFlush(wt == null ? Unpooled.wrappedBuffer(payload)
+                    : channel.alloc().buffer(payload.length + 1).writeByte(0).writeBytes(payload));
             return true;
         }
 
@@ -630,7 +665,7 @@ final class QuicTransportCore {
             listener.onClosed(statusCode, reason);
         }
 
-        private void fail(String message, Throwable error) {
+        void fail(String message, Throwable error) {
             if (closed.getAndSet(true)) {
                 return;
             }

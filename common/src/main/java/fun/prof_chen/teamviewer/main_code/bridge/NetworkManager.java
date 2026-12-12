@@ -350,7 +350,7 @@ public class NetworkManager {
 	
 	// 重连意愿标志 - 控制是否应该尝试重连
 	private volatile boolean shouldReconnect = false;
-	private volatile boolean dependencyDownloadApproved;
+	private volatile String approvedDownloadUri;
 	private volatile DownloadProgress dependencyDownloadProgress;
 	private volatile int maxReconnectAttempts = UNLIMITED_RECONNECT_ATTEMPTS;
 	private final AtomicInteger reconnectAttemptsRemaining = new AtomicInteger(UNLIMITED_RECONNECT_ATTEMPTS);
@@ -627,15 +627,19 @@ public class NetworkManager {
 	}
 
 	public long pendingDependencyDownloadBytes(String uri) {
-		return transport == null || dependencyDownloadApproved ? 0 : transport.pendingDownloadBytes(uri);
+		return transport == null || uri == null || uri.equals(approvedDownloadUri) ? 0 : transport.pendingDownloadBytes(uri);
 	}
 
 	public void approveDependencyDownload() {
-		dependencyDownloadApproved = true;
+		approveDependencyDownload(configGateway.getServerURL());
+	}
+
+	public void approveDependencyDownload(String uri) {
+		approvedDownloadUri = uri;
 	}
 
 	public void revokeDependencyDownloadApproval() {
-		dependencyDownloadApproved = false;
+		approvedDownloadUri = null;
 	}
 
 	public DownloadProgress getDependencyDownloadProgress() {
@@ -681,7 +685,7 @@ public class NetworkManager {
 			this.socket = null;
 		}
 
-		boolean downloadApproved = dependencyDownloadApproved;
+		boolean downloadApproved = uri != null && uri.equals(approvedDownloadUri);
 		boolean dependencyDownloadPending = transport.pendingDownloadBytes(uri) > 0;
 		if (!downloadApproved && dependencyDownloadPending) {
 			shouldReconnect = false;
@@ -1466,9 +1470,9 @@ public class NetworkManager {
 			resetOutboundReportState();
 			invalidateInboundRelayState();
 			currentNegotiatedExtensions = negotiatedExtensions == null ? "" : negotiatedExtensions.trim();
-			LOGGER.info("WebSocket connection opened to TeamViewRelay server");
+			LOGGER.info("Transport connection opened to TeamViewRelay server");
 			if (negotiatedExtensions != null && !negotiatedExtensions.isBlank()) {
-				LOGGER.info("Negotiated WebSocket extensions: {}", negotiatedExtensions);
+				LOGGER.info("Negotiated transport: {}", negotiatedExtensions);
 			}
 			ensurePacketDumpWriter();
 			sendHandshake(attemptId);
@@ -2300,7 +2304,7 @@ public class NetworkManager {
 				LOGGER.debug("Ignoring stale WebSocket failure callback for attempt {}", attemptId);
 				return;
 			}
-			if (!dependencyDownloadApproved && transport.pendingDownloadBytes(configGateway.getServerURL()) > 0) {
+			if (pendingDependencyDownloadBytes(configGateway.getServerURL()) > 0) {
 				shouldReconnect = false;
 				connectionStage = ConnectionStage.DOWNLOAD_APPROVAL_REQUIRED;
 				invalidateConnectionAttempt(attemptId);
@@ -2330,7 +2334,7 @@ public class NetworkManager {
 	}
 
 	public static String getServerURL() {
-		return configGateway != null ? configGateway.getServerURL() : "ws://localhost:8080/mc-client";
+		return configGateway != null ? configGateway.getServerURL() : ConfigGateway.DEFAULT_SERVER_URL;
 	}
 
 	public static void setServerURL(String serverURL) {

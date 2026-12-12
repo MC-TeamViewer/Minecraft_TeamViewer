@@ -31,6 +31,12 @@ dependencies {
     implementation "org.luaj:luaj-jse:${project.luaj_version}"
     // 仅编译期可见(QuicTransportCore);运行期一律走 quicBundle 资源。
     compileOnly "io.netty:netty-codec-classes-quic:${project.netty_version}"
+    ['codec-http3', 'codec-http', 'codec-compression', 'transport-native-unix-common'].each { module ->
+        def artifact = "io.netty:netty-${module}:${project.netty_version}"
+        compileOnly(artifact) { transitive = false }
+        testImplementation(artifact) { transitive = false }
+        quicBundle artifact
+    }
     quicBundle "io.netty:netty-codec-classes-quic:${project.netty_version}"
     quicBundle "io.netty:netty-common:${project.netty_version}"
     quicBundle "io.netty:netty-buffer:${project.netty_version}"
@@ -148,17 +154,18 @@ tasks.register("generateProtoJava") {
     }
 }
 
-// QUIC 门适配核(QuicTransportCore + QuicFrameCodec)单独成 jar 进资源:
-// 运行时 child-first ClassLoader 从它定义这两个类,保证其 io.netty 4.2 引用
+// QUIC 和 WT 适配核单独成 jar 进资源:
+// 运行时 child-first ClassLoader 从它定义这些类,保证其 io.netty 4.2 引用
 // 解析到 child URL 而非 parent 类路径(否则 parent 会先定义该类并与 MC 自带
 // netty 4.1 错绑)。壳类 QuicTransportProcess 留在主 jar。
 def quicCoreJar = tasks.register("quicCoreJar", Jar) {
     archiveBaseName = "teamviewer-quic-core"
     archiveClassifier = ""
     from(sourceSets.main.java.classesDirectory)
-    // 两个适配核类及其全部嵌套/匿名内部类($* 通配,匿名 handler/trustManager
+    // 适配核类及其全部嵌套/匿名内部类($* 通配,匿名 handler/trustManager
     // 也必须在 child 内定义,跨 loader 包级可见性会直接 IllegalAccessError)。
     include "fun/prof_chen/teamviewer/main_code/network/transport/quic/QuicTransportCore.class"
+    include "fun/prof_chen/teamviewer/main_code/network/transport/quic/WebTransportSession*.class"
     include "fun/prof_chen/teamviewer/main_code/network/transport/quic/QuicTransportCore\$*.class"
     include "fun/prof_chen/teamviewer/main_code/network/transport/quic/QuicFrameCodec.class"
     include "fun/prof_chen/teamviewer/main_code/network/transport/quic/QuicFrameCodec\$*.class"

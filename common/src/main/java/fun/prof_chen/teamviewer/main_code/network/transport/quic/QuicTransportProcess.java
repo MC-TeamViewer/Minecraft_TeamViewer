@@ -4,6 +4,7 @@ import fun.prof_chen.teamviewer.main_code.network.abstraction.SocketProcess;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportListener;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportOptions;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportProcess;
+import fun.prof_chen.teamviewer.main_code.network.transport.SchemeRoutingTransportProcess;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.Dispatcher;
@@ -34,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
@@ -46,8 +46,11 @@ public final class QuicTransportProcess implements TransportProcess {
     private static final String BUNDLE_RESOURCE_ROOT = "/META-INF/teamviewer/quic/";
     private static final String MAVEN_URL = "https://repo.maven.apache.org/maven2/io/netty/";
     private static final String NATIVE_ARTIFACT = "netty-codec-native-quic";
-    /** 门适配核(仅这两个类 + 内部类,构建期打成 teamviewer-quic-core.jar):
-     *  必须在 child 内定义,故以资源 jar 进 child URL,而非主类路径。 */
+    private static final List<String> WT_JARS = List.of(
+            "netty-codec-http3-" + NETTY_VERSION + ".jar",
+            "netty-codec-http-" + NETTY_VERSION + ".jar",
+            "netty-codec-compression-" + NETTY_VERSION + ".jar",
+            "netty-transport-native-unix-common-" + NETTY_VERSION + ".jar");
     private static final List<String> BUNDLE_CLASS_JARS = List.of(
             "teamviewer-quic-core.jar",
             "netty-codec-classes-quic-" + NETTY_VERSION + ".jar",
@@ -59,7 +62,7 @@ public final class QuicTransportProcess implements TransportProcess {
             "netty-handler-" + NETTY_VERSION + ".jar");
 
     /** 每个进程只加载一次:native 已绑定到 loader,无法卸载。 */
-    private static final AtomicReference<Object> sharedCore = new AtomicReference<>();
+    private static volatile CoreLoader sharedLoader;
     private static final ReentrantLock CORE_INIT_LOCK = new ReentrantLock();
 
     private final Path cacheDirectory;
@@ -77,7 +80,8 @@ public final class QuicTransportProcess implements TransportProcess {
     public SocketProcess connect(String uri, TransportOptions options, TransportListener listener) {
         Objects.requireNonNull(listener, "listener");
         try {
-            Object core = ensureCore(options.dependencyDownloadApproved(), listener);
+            Object core = ensureCore(SchemeRoutingTransportProcess.usesWebTransport(uri),
+                    options.dependencyDownloadApproved(), listener);
             checkConnectInterrupted();
             Method connect = core.getClass().getMethod(
                     "connect", String.class, TransportOptions.class, TransportListener.class);
@@ -140,11 +144,11 @@ public final class QuicTransportProcess implements TransportProcess {
     @Override
     public long pendingDownloadBytes(String uri) {
         String classifier = platformClassifier();
-        if (classifier == null || cacheDirectory == null || sharedCore.get() != null) {
+        if (classifier == null || cacheDirectory == null) {
             return 0;
         }
         Path bundleDirectory = cacheDirectory.resolve("netty-" + NETTY_VERSION);
-        return bundleJars(classifier).stream()
+        return requiredJars(classifier, SchemeRoutingTransportProcess.usesWebTransport(uri)).stream()
                 .filter(name -> QuicTransportProcess.class.getResource(BUNDLE_RESOURCE_ROOT + name) == null)
                 .mapToLong(name -> {
                     Download download = Downloads.get(name);
@@ -154,27 +158,37 @@ public final class QuicTransportProcess implements TransportProcess {
                 }).sum();
     }
 
-    private static List<String> bundleJars(String classifier) {
+    private static List<String> requiredJars(String classifier, boolean wt) {
+        CoreLoader loader = sharedLoader;
+        if (loader != null) return wt && !loader.hasWt ? WT_JARS : List.of();
         List<String> jars = new ArrayList<>(BUNDLE_CLASS_JARS);
         jars.add(NATIVE_ARTIFACT + "-" + NETTY_VERSION + "-" + classifier + ".jar");
+        if (wt) jars.addAll(WT_JARS);
         return jars;
     }
 
-    private Object ensureCore(boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
+    private Object ensureCore(boolean wt, boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
         CORE_INIT_LOCK.lockInterruptibly();
         try {
-            Object core = sharedCore.get();
-            if (core == null) {
-                core = buildCore(downloadApproved, listener);
-                sharedCore.set(core);
+            CoreLoader loader = sharedLoader;
+            if (loader == null || wt && !loader.hasWt) {
+                URL[] urls = prepareJars(wt, downloadApproved, listener);
+                if (loader == null) {
+                    loader = new CoreLoader(urls);
+                    loader.initialize();
+                } else {
+                    for (URL url : urls) loader.addURL(url);
+                }
+                loader.hasWt = wt;
+                sharedLoader = loader;
             }
-            return core;
+            return loader.core;
         } finally {
             CORE_INIT_LOCK.unlock();
         }
     }
 
-    private Object buildCore(boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
+    private URL[] prepareJars(boolean wt, boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
         String classifier = platformClassifier();
         if (classifier == null) {
             throw new IOException("QUIC transport is not available on this platform ("
@@ -191,7 +205,7 @@ public final class QuicTransportProcess implements TransportProcess {
         List<Path> jars = new ArrayList<>();
         // Verify all cached jars first: a same-size corrupt jar also needs downloading.
         List<Path> missing = new ArrayList<>();
-        for (String jarName : bundleJars(classifier)) {
+        for (String jarName : requiredJars(classifier, wt)) {
             Path target = bundleDirectory.resolve(jarName);
             try {
                 materialize(jarName, bundleDirectory);
@@ -222,50 +236,49 @@ public final class QuicTransportProcess implements TransportProcess {
         }
         checkConnectInterrupted();
 
-        URL[] urls = jars.stream()
+        return jars.stream()
                 .map(QuicTransportProcess::toUrl)
                 .toArray(URL[]::new);
-        ClassLoader parent = QuicTransportProcess.class.getClassLoader();
-        String quicPackage = QuicTransportProcess.class.getPackageName();
-        String coreClassName = quicPackage + ".QuicTransportCore";
-        // child-first 只对本包类与 io.netty.** 生效:隔离 MC 自带 netty 4.1,
-        // 同时让门适配核及其 codec 在 child 内定义(共享 io.netty 类型身份);
-        // 本壳与接口(SocketProcess 等)经 parent fallback 保持同一类身份。
-        URLClassLoader loader = new URLClassLoader(urls, parent) {
-            @Override
-            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-                synchronized (getClassLoadingLock(name)) {
-                    Class<?> loaded = findLoadedClass(name);
-                    if (loaded == null) {
-                        if (name.startsWith("io.netty.") || name.startsWith(quicPackage + ".")) {
-                            try {
-                                loaded = findClass(name);
-                            } catch (ClassNotFoundException delegated) {
-                                loaded = parent.loadClass(name);
-                            }
-                        } else {
-                            loaded = parent.loadClass(name);
-                        }
+    }
+
+    private static final class CoreLoader extends URLClassLoader {
+        private static final String PACKAGE = QuicTransportProcess.class.getPackageName() + ".";
+        private volatile boolean hasWt;
+        private Object core;
+
+        CoreLoader(URL[] urls) {
+            super(urls, QuicTransportProcess.class.getClassLoader());
+        }
+
+        @Override protected void addURL(URL url) { super.addURL(url); }
+
+        @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.startsWith("io.netty.") && !name.startsWith(PACKAGE)) return super.loadClass(name, resolve);
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    try {
+                        loaded = findClass(name);
+                    } catch (ClassNotFoundException missing) {
+                        // Never bind missing HTTP/3 dependencies to Minecraft's Netty.
+                        if (name.startsWith("io.netty.")) throw missing;
+                        loaded = getParent().loadClass(name);
                     }
-                    if (resolve) {
-                        resolveClass(loaded);
-                    }
-                    return loaded;
                 }
+                if (resolve) resolveClass(loaded);
+                return loaded;
             }
-        };
-        try {
-            java.lang.reflect.Constructor<?> constructor = Class.forName(coreClassName, true, loader)
-                    .getDeclaredConstructor();
-            // 包私有类跨 loader 反射进入:child 定义副本仅由本壳可达。
-            constructor.setAccessible(true);
-            return constructor.newInstance();
-        } catch (Throwable error) {
+        }
+
+        void initialize() throws IOException {
             try {
-                loader.close();
-            } catch (IOException ignored) {
+                var constructor = Class.forName(PACKAGE + "QuicTransportCore", true, this).getDeclaredConstructor();
+                constructor.setAccessible(true);
+                core = constructor.newInstance();
+            } catch (Throwable error) {
+                try { close(); } catch (IOException ignored) { }
+                throw new IOException("QUIC core failed to initialize: " + rootMessage(error), error);
             }
-            throw new IOException("QUIC core failed to initialize: " + rootMessage(error), error);
         }
     }
 

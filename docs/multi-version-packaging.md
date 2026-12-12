@@ -10,7 +10,9 @@ Mod. Each contains the Java 17 Loader-neutral bootstrap,
 Java 17 common SDK/runtime, one target adapter and its required nested libraries. Both standalone
 and All-in-One have an embedded QUIC edition and a `QUIC-On-Demand` edition. Collection omits only
 the embedded Netty resources from the latter. Its QUIC core and download manifest are embedded,
-and a player can approve the dependency download when first connecting over QUIC.
+and a player can approve the dependency download when first connecting over QUIC or WebTransport.
+Raw QUIC loads only the base runtime and the platform native. WebTransport adds the HTTP/3
+modules to the same isolated loader after verification, without loading a second native library.
 
 The Fabric All-in-One Jar contains the same bootstrap/common/library payload once and one remapped slim
 adapter per target under `META-INF/jars`. A slim adapter may declare a cross-compiled and verified

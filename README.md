@@ -53,7 +53,7 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 
 1. 安装对应版本的 Fabric Loader + Fabric API，或 NeoForge，以及 Loader 匹配的本 Mod。
 2. 进入游戏后按默认键打开配置页。Minecraft 26.2–26.4 用单引号键 `'`，更早版本用 `O`。
-3. 把 `Server URL` 改成你的后端地址，例如 `ws://127.0.0.1:8765/mc-client`。
+3. 把 `Server URL` 改成你的后端地址，例如 `ws://127.0.0.1:8765/`。
 4. 设置同一房间号（`roomCode`），点击保存并连接。
 5. 进入同房间后，验证是否能看到队友、报点或共享路标。
 
@@ -80,10 +80,11 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 | `26.1`–`26.4` | Java 25 |
 
 从 `v0.10.0-alpha.11` 起，每个包都有内嵌版和文件名带 `QUIC-On-Demand` 的按需版，二选一安装。内嵌版的
-QUIC 依赖覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。按需版首次连接 `quic://` 时，在配置页
+QUIC 依赖覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。按需版首次连接裸 QUIC 或 WebTransport 时，在配置页
 点击「连接」，查看下载量和来源后点击「下载并连接」。配置首页会显示下载进度条、百分比和本次下载量。
 点击「取消下载」可中止请求并停止本次连接，关闭配置页则会继续下载。已校验的依赖会保留，下次只需确认并下载剩余文件。
-使用 `ws://` 或 `wss://` 时可直接连接。
+使用 `ws://` 或 `wss://` 时可直接连接。裸 QUIC 只下载基础依赖和当前平台的 native；WebTransport 另需约
+1.13 MiB 的 HTTP/3 组件。两者共享缓存，切换无需重启游戏。
 
 Fabric Loader、Fabric API 和 NeoForge 的精确下限由
 [`gradle/minecraft-versions.properties`](gradle/minecraft-versions.properties) 锁定，并写入对应
@@ -226,9 +227,16 @@ Minecraft 26.1.2 + JourneyMap 6.0.5 的小地图只绘制当前视口内的 Rela
 
 连接地址说明：
 
-- 代码默认值是 `ws://localhost:8080/mc-client`
-- 当前后端默认监听端口是 `8765`
-- 所以本地常见实际配置应改为 `ws://127.0.0.1:8765/mc-client`
+- 新配置默认 `ws://localhost:8765/`。网页与 Mod 都使用根路径 `/`，握手时自动区分身份。
+- 启用 WebTransport 后，网页和 Mod 可填写同一地址，例如 `https://example.com:8766`。
+  新输入的裸域名和 `http://` 按 HTTPS 处理，未写端口使用 443，需对应 UDP 入口支持 WebTransport。
+  显式 `?suite=plain`、`?suite=zstd` 或 `?suite=zstd-dict` 优先于本地压缩开关；不指定则使用 Mod 配置。
+- `quic://example.com:8767` 使用裸 QUIC。连接失败时重试原地址，不会自动切换协议。
+  手动切换 WebSocket 时，两端均可使用 `wss://example.com`。
+  新输入的非本机 `ws://` 会升级为 `wss://`。旧配置中的 HTTP(S) 地址按原 WebSocket 语义迁移为 WS(S)，
+  不改变原有路径。如要切换到 WT，请在游戏配置页重新输入 HTTPS 地址。
+- 历史兼容（Legacy）：旧后端请显式填写 WS `/mc-client`（Mod）、`/web-map/ws`（网页）或 WT `/web-map/wt`。
+  已配置的历史路径和自定义代理路径保留，不探测或自动切换路径。请先升级后端再使用根入口。
 
 ### 常用操作
 
