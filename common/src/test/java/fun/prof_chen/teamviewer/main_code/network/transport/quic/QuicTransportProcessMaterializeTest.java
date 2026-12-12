@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks cache integrity and read-only reuse for shared game instances. */
 class QuicTransportProcessMaterializeTest {
@@ -38,18 +37,18 @@ class QuicTransportProcessMaterializeTest {
 
     @Test
     void 首次解包产出与内嵌资源一致(@TempDir Path bundleDirectory) throws Exception {
-        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory, false);
+        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory);
         assertArrayEquals(resourceBytes(), Files.readAllBytes(target));
         assertEquals(bundleDirectory.resolve(JAR_NAME), target);
     }
 
     @Test
     void 内容一致时复用且不重写(@TempDir Path bundleDirectory) throws Exception {
-        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory, false);
+        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory);
         FileTime stale = FileTime.from(Instant.parse("2020-01-01T00:00:00Z"));
         Files.setLastModifiedTime(target, stale);
 
-        Path again = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory, false);
+        Path again = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory);
 
         assertEquals(target, again);
         assertEquals(stale, Files.getLastModifiedTime(target),
@@ -58,43 +57,43 @@ class QuicTransportProcessMaterializeTest {
 
     @Test
     void 无版本指纹的缓存损坏时重新解包防串版(@TempDir Path bundleDirectory) throws Exception {
-        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory, false);
+        Path target = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory);
         Files.write(target, new byte[]{1, 2, 3});
 
-        Path again = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory, false);
+        Path again = QuicTransportProcess.materialize(JAR_NAME, bundleDirectory);
 
         assertArrayEquals(resourceBytes(), Files.readAllBytes(again));
     }
 
     @Test
     void 有效的Netty缓存只读复用(@TempDir Path bundleDirectory) throws Exception {
-        Path target = QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false);
+        Path target = QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory);
         FileTime baseline = FileTime.from(Instant.parse("2020-01-01T00:00:00Z"));
         Files.setLastModifiedTime(target, baseline);
 
-        assertEquals(target, QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false));
+        assertEquals(target, QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory));
         assertEquals(baseline, Files.getLastModifiedTime(target));
     }
 
     @Test
     void 内嵌版修复截断及同长度损坏(@TempDir Path bundleDirectory) throws Exception {
-        Path target = QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false);
+        Path target = QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory);
         byte[] valid = Files.readAllBytes(target);
 
         Files.write(target, new byte[] {9, 9, 9});
-        QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false);
+        QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory);
         assertArrayEquals(valid, Files.readAllBytes(target));
 
         byte[] corrupt = valid.clone();
         corrupt[corrupt.length / 2] ^= 1;
         Files.write(target, corrupt);
-        QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false);
+        QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory);
         assertArrayEquals(valid, Files.readAllBytes(target));
     }
 
     @Test
     void cancellingWhileReadingAnHttpResponseDoesNotWriteTheDownload(@TempDir Path directory) throws Exception {
-        CountDownLatch bodyStarted = new CountDownLatch(1);
+        CompletableFuture<Long> firstProgress = new CompletableFuture<>();
         CountDownLatch finishBody = new CountDownLatch(1);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/dependency.jar", exchange -> {
@@ -102,7 +101,6 @@ class QuicTransportProcessMaterializeTest {
             try (OutputStream body = exchange.getResponseBody()) {
                 body.write(1);
                 body.flush();
-                bodyStarted.countDown();
                 if (finishBody.await(10, TimeUnit.SECONDS)) {
                     body.write(2);
                 }
@@ -119,7 +117,7 @@ class QuicTransportProcessMaterializeTest {
         Thread download = new Thread(() -> {
             try {
                 String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/dependency.jar";
-                QuicTransportProcess.fetchToFile(url, target, 2);
+                QuicTransportProcess.fetchToFile(url, target, 2, firstProgress::complete);
                 result.complete(null);
             } catch (Exception error) {
                 result.complete(error);
@@ -128,7 +126,7 @@ class QuicTransportProcessMaterializeTest {
         download.setDaemon(true);
         try {
             download.start();
-            assertTrue(bodyStarted.await(5, TimeUnit.SECONDS));
+            assertEquals(1L, firstProgress.get(5, TimeUnit.SECONDS));
             download.interrupt();
             assertInstanceOf(InterruptedException.class, result.get(5, TimeUnit.SECONDS));
             assertFalse(Files.exists(target));

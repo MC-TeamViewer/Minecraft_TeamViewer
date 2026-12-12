@@ -59,6 +59,8 @@ public final class ConfigScreen extends Screen {
     }
 
     private void addControl(ConfigControlView control) {
+        // The progress label can grow beyond the initial connection status widget width.
+        if (control.id().equals(ConfigControlId.CONNECTION_STATUS)) return;
         UiRect bounds = control.bounds();
         ClickableWidget widget;
         if (control.kind() == ConfigControlKind.TEXT_FIELD) {
@@ -137,8 +139,15 @@ public final class ConfigScreen extends Screen {
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         super.render(context, mouseX, mouseY, delta);
         ConfigPageView current = session.config().page(pageId, width, height);
+        for (ConfigPageView.Fill fill : current.fills()) {
+            context.fill(fill.left(), fill.top(), fill.right(), fill.bottom(), fill.color());
+        }
         context.drawCenteredTextWithShadow(textRenderer, toText(current.title()), width / 2, current.titleY(), 0xFFFFFF);
         for (ConfigControlView control : current.controls()) {
+            if (control.id().equals(ConfigControlId.CONNECTION_STATUS)) {
+                context.drawCenteredTextWithShadow(textRenderer, toText(control.label()), width / 2,
+                        control.bounds().y() + 5, 0xFF000000 | control.color());
+            }
             if (control.tooltip() == null || control.kind() != ConfigControlKind.TEXT
                     || !control.bounds().contains(mouseX, mouseY)) {
                 continue;

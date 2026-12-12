@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,6 +121,56 @@ class ConfigUiSessionTest {
         assertEquals(0, control.network.pendingDependencyDownloadBytes("quic://localhost:8767"));
         assertTrue(control.isEnabled());
         assertEquals("quic://localhost:8767", config.getServerURL());
+    }
+
+    @Test
+    void quicProgressShowsTransferredBytesAndIgnoresCancelledDownloads() throws Exception {
+        Config config = new Config();
+        config.setServerURL("quic://localhost:8767");
+        CompletableFuture<TransportListener> started = new CompletableFuture<>();
+        FakeControl control = new FakeControl(config, List.of(), new TransportProcess() {
+            @Override
+            public long pendingDownloadBytes(String uri) { return 4194304; }
+
+            @Override
+            public SocketProcess connect(String uri, TransportOptions options, TransportListener listener) {
+                started.complete(listener);
+                return null;
+            }
+        });
+        ConfigUiSession session = new ConfigUiSession(control);
+        NetworkManager.setConfigGateway(config);
+        try {
+            control.setEnabled(true);
+            control.network.approveDependencyDownload();
+            control.network.connect();
+            TransportListener listener = started.get(5, TimeUnit.SECONDS);
+            listener.onDependencyDownloadProgress(1048576, 4194304);
+            ConfigPageView view = session.page(ConfigPageId.ROOT, 854, 480);
+            ConfigPageView.Fill track = view.fills().get(0);
+            ConfigPageView.Fill bar = view.fills().get(1);
+            assertEquals((track.right() - track.left()) / 4, bar.right() - bar.left());
+            UiText label = view.controls().stream().filter(c -> c.id().equals(ConfigControlId.CONNECTION_STATUS))
+                    .findFirst().orElseThrow().label();
+            assertEquals(List.of(UiText.literal("25%"), UiText.literal("1.0/4.0 MiB")), label.arguments());
+            ConfigControlView cancel = view.controls().stream().filter(c -> c.id().equals(ConfigControlId.DISCONNECT))
+                    .findFirst().orElseThrow();
+            assertTrue(cancel.active());
+            assertEquals("screen.mc_teamviewer.quic_download.cancel", cancel.label().translationKey());
+            listener.onDependencyDownloadProgress(0, 0);
+            assertTrue(session.page(ConfigPageId.ROOT, 854, 480).fills().isEmpty());
+            listener.onDependencyDownloadProgress(1048576, 4194304);
+            session.activate(ConfigPageId.ROOT, cancel.id());
+            assertFalse(control.isEnabled());
+            assertEquals(NetworkManager.ConnectionStage.DISCONNECTED, control.network.getConnectionStage());
+            listener.onDependencyDownloadProgress(2097152, 4194304);
+            assertTrue(session.page(ConfigPageId.ROOT, 854, 480).fills().isEmpty());
+            assertEquals(ConfigPageId.QUIC_DOWNLOAD,
+                    session.activate(ConfigPageId.ROOT, ConfigControlId.CONNECT).targetPage());
+        } finally {
+            control.network.disconnect();
+            NetworkManager.setConfigGateway(null);
+        }
     }
 
     @Test
@@ -592,7 +644,10 @@ class ConfigUiSessionTest {
         @Override
         public boolean isEnabled() { return enabled; }
         @Override
-        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+            if (!enabled) network.disconnect();
+        }
         @Override
         public void reconnect() { }
         @Override

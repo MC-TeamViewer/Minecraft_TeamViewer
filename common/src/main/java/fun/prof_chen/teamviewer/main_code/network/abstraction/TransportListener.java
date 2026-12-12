@@ -1,6 +1,9 @@
 package fun.prof_chen.teamviewer.main_code.network.abstraction;
 
 public interface TransportListener {
+    /** Aggregate bytes for this attempt, with zero total when the download ends. */
+    default void onDependencyDownloadProgress(long received, long total) { }
+
     void onOpen(String negotiatedExtensions);
 
     void onTextMessage(String text);

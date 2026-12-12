@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 
 /** Loads the QUIC core and its matching Netty dependencies in an isolated class loader. */
@@ -76,7 +77,7 @@ public final class QuicTransportProcess implements TransportProcess {
     public SocketProcess connect(String uri, TransportOptions options, TransportListener listener) {
         Objects.requireNonNull(listener, "listener");
         try {
-            Object core = ensureCore(options.dependencyDownloadApproved());
+            Object core = ensureCore(options.dependencyDownloadApproved(), listener);
             checkConnectInterrupted();
             Method connect = core.getClass().getMethod(
                     "connect", String.class, TransportOptions.class, TransportListener.class);
@@ -159,12 +160,12 @@ public final class QuicTransportProcess implements TransportProcess {
         return jars;
     }
 
-    private Object ensureCore(boolean downloadApproved) throws IOException, InterruptedException {
+    private Object ensureCore(boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
         CORE_INIT_LOCK.lockInterruptibly();
         try {
             Object core = sharedCore.get();
             if (core == null) {
-                core = buildCore(downloadApproved);
+                core = buildCore(downloadApproved, listener);
                 sharedCore.set(core);
             }
             return core;
@@ -173,7 +174,7 @@ public final class QuicTransportProcess implements TransportProcess {
         }
     }
 
-    private Object buildCore(boolean downloadApproved) throws IOException, InterruptedException {
+    private Object buildCore(boolean downloadApproved, TransportListener listener) throws IOException, InterruptedException {
         String classifier = platformClassifier();
         if (classifier == null) {
             throw new IOException("QUIC transport is not available on this platform ("
@@ -188,19 +189,36 @@ public final class QuicTransportProcess implements TransportProcess {
         cleanupStaleTemporaries(bundleDirectory);
 
         List<Path> jars = new ArrayList<>();
-        boolean confirmationRequired = false;
+        // Verify all cached jars first: a same-size corrupt jar also needs downloading.
+        List<Path> missing = new ArrayList<>();
         for (String jarName : bundleJars(classifier)) {
             Path target = bundleDirectory.resolve(jarName);
             try {
-                jars.add(materialize(jarName, bundleDirectory, downloadApproved));
+                materialize(jarName, bundleDirectory);
                 invalidDownloads.remove(target);
             } catch (DownloadRequired error) {
                 invalidDownloads.add(target);
-                confirmationRequired = true;
+                missing.add(target);
             }
+            jars.add(target);
         }
-        if (confirmationRequired) {
-            throw new DownloadRequired();
+        if (!missing.isEmpty()) {
+            if (!downloadApproved) throw new DownloadRequired();
+            long total = missing.stream().mapToLong(path -> Downloads.get(path.getFileName().toString()).size()).sum();
+            long completed = 0;
+            listener.onDependencyDownloadProgress(0, total);
+            try {
+                for (Path target : missing) {
+                    checkConnectInterrupted();
+                    long offset = completed;
+                    Download expected = Downloads.get(target.getFileName().toString());
+                    download(target, expected, bytes -> listener.onDependencyDownloadProgress(offset + bytes, total));
+                    invalidDownloads.remove(target);
+                    completed += expected.size();
+                }
+            } finally {
+                listener.onDependencyDownloadProgress(0, 0);
+            }
         }
         checkConnectInterrupted();
 
@@ -251,7 +269,7 @@ public final class QuicTransportProcess implements TransportProcess {
         }
     }
 
-    static Path materialize(String jarName, Path bundleDirectory, boolean downloadApproved)
+    static Path materialize(String jarName, Path bundleDirectory)
             throws IOException, InterruptedException {
         checkConnectInterrupted();
         Path target = bundleDirectory.resolve(jarName);
@@ -277,21 +295,23 @@ public final class QuicTransportProcess implements TransportProcess {
         if (expected == null) {
             throw new IOException("QUIC bundle resource is missing: " + resourcePath);
         }
-        if (!downloadApproved) {
-            throw new DownloadRequired();
-        }
+        throw new DownloadRequired();
+    }
+
+    private static void download(Path target, Download expected, LongConsumer progress)
+            throws IOException, InterruptedException {
+        String jarName = target.getFileName().toString();
         String artifact = jarName.substring(0, jarName.indexOf("-" + NETTY_VERSION));
         String url = MAVEN_URL + artifact + "/" + NETTY_VERSION + "/" + jarName;
         LOGGER.info("Downloading QUIC dependency {} from Maven Central", jarName);
         Path temporary = tempSibling(target, ".download");
         try {
-            fetchToFile(url, temporary, expected.size());
+            fetchToFile(url, temporary, expected.size(), progress);
             checkConnectInterrupted();
             installVerified(temporary, target, expected);
         } finally {
             Files.deleteIfExists(temporary);
         }
-        return target;
     }
 
     private static boolean hasSize(Path file, long size) {
@@ -359,10 +379,10 @@ public final class QuicTransportProcess implements TransportProcess {
                 .build();
     }
 
-    static void fetchToFile(String url, Path target, long size) throws IOException, InterruptedException {
+    static void fetchToFile(String url, Path target, long size, LongConsumer progress)
+            throws IOException, InterruptedException {
         checkConnectInterrupted();
         int expectedBytes = Math.toIntExact(size);
-        int readLimit = Math.addExact(expectedBytes, 1);
         CompletableFuture<byte[]> downloaded = new CompletableFuture<>();
         Call call = DownloadClient.HTTP.newCall(new Request.Builder().url(url).build());
         call.enqueue(new Callback() {
@@ -378,11 +398,19 @@ public final class QuicTransportProcess implements TransportProcess {
                     if (response.code() != 200) {
                         throw new IOException("Download failed with HTTP " + response.code() + ": " + url);
                     }
-                    bytes = response.body().byteStream().readNBytes(readLimit);
-                    if (bytes.length != expectedBytes) {
+                    InputStream input = response.body().byteStream();
+                    bytes = new byte[expectedBytes];
+                    int received = 0;
+                    while (received < expectedBytes) {
+                        int count = input.read(bytes, received, expectedBytes - received);
+                        if (count < 0) break;
+                        received += count;
+                        progress.accept(received);
+                    }
+                    if (received != expectedBytes || input.read() != -1) {
                         throw new IOException("Unexpected QUIC dependency size: " + url);
                     }
-                } catch (IOException error) {
+                } catch (IOException | RuntimeException error) {
                     downloaded.completeExceptionally(error);
                     return;
                 }

@@ -52,6 +52,8 @@ public final class ConfigScreen extends Screen {
     }
 
     private void addControl(ConfigControlView control) {
+        // The progress label can grow beyond the initial connection status widget width.
+        if (control.id().equals(ConfigControlId.CONNECTION_STATUS)) return;
         UiRect bounds = control.bounds();
         AbstractWidget widget;
         if (control.kind() == ConfigControlKind.TEXT_FIELD) {
@@ -126,7 +128,14 @@ public final class ConfigScreen extends Screen {
         super.render(graphics, mouseX, mouseY, delta);
         ConfigPageView page = session.config().page(pageId, width, height);
         graphics.drawCenteredString(font, toComponent(page.title()), width / 2, page.titleY(), 0xFFFFFF);
+        for (ConfigPageView.Fill fill : page.fills()) {
+            graphics.fill(fill.left(), fill.top(), fill.right(), fill.bottom(), fill.color());
+        }
         for (ConfigControlView control : page.controls()) {
+            if (control.id().equals(ConfigControlId.CONNECTION_STATUS)) {
+                graphics.drawCenteredString(font, toComponent(control.label()), width / 2,
+                        control.bounds().y() + 5, 0xFF000000 | control.color());
+            }
             if (control.tooltip() != null && control.kind() == ConfigControlKind.TEXT
                     && control.bounds().contains(mouseX, mouseY)) {
                 NeoForgeConfigScreenCompat.showTooltip(

@@ -262,16 +262,29 @@ public final class ConfigUiSession implements ConfigUiController {
         controls.add(ConfigControlView.button(AUTO_CONNECT, new UiRect(x + half + 4, y, half, HEIGHT),
                 UiText.toggle("screen.mc_teamviewer.config.auto_connect_compact", config.isAutoConnectOnMultiplayerJoin()), null, true));
         y += 25;
+        NetworkManager.DownloadProgress progress = control.getNetworkManager().getDependencyDownloadProgress();
         controls.add(ConfigControlView.button(CONNECT, new UiRect(x, y, 99, HEIGHT),
-                tr(control.isEnabled() ? "screen.mc_teamviewer.config.reconnect" : "screen.mc_teamviewer.config.connect"), null, true));
+                tr(control.isEnabled() ? "screen.mc_teamviewer.config.reconnect" : "screen.mc_teamviewer.config.connect"),
+                null, progress == null));
         controls.add(ConfigControlView.button(DISCONNECT, new UiRect(x + 101, y, 99, HEIGHT),
-                tr("screen.mc_teamviewer.config.disconnect"), null,
+                tr(progress == null ? "screen.mc_teamviewer.config.disconnect" : "screen.mc_teamviewer.quic_download.cancel"), null,
                 control.isEnabled() || control.getNetworkManager().isConnected()));
         y += 25;
         NetworkManager.ConnectionStage stage = control.getNetworkManager().getConnectionStage();
+        List<ConfigPageView.Fill> fills = List.of();
         UiText status = stage == NetworkManager.ConnectionStage.FAILED
                 ? tr("screen.mc_teamviewer.config.connection_failed_short")
                 : UiText.translatable("screen.mc_teamviewer.config.connection_status", tr(statusKey(stage)));
+        if (progress != null) {
+            long bytes = progress.received();
+            long total = progress.total();
+            status = UiText.translatable("connection.status.quic_downloading",
+                    UiText.literal((bytes * 100 / total) + "%"),
+                    UiText.literal(String.format(Locale.ROOT, "%.1f/%.1f MiB", bytes / 1048576.0, total / 1048576.0)));
+            int filled = (int) (componentWidth * bytes / total);
+            fills = List.of(new ConfigPageView.Fill(x, y + 20, x + componentWidth, y + 24, 0xFF334155),
+                    new ConfigPageView.Fill(x, y + 20, x + filled, y + 24, 0xFF4ADE80));
+        }
         controls.add(ConfigControlView.text(CONNECTION_STATUS, new UiRect(x, y, componentWidth, HEIGHT), status,
                 stage == NetworkManager.ConnectionStage.FAILED
                         ? (isBlank(control.getNetworkManager().getLastConnectionError())
@@ -282,7 +295,7 @@ public final class ConfigUiSession implements ConfigUiController {
         controls.add(ConfigControlView.text(SAVE_HINT, new UiRect(x, y, componentWidth, HEIGHT),
                 tr("screen.mc_teamviewer.config.save_required_hint"), null, 0xFFAA00,
                 hasUnsavedRootChanges(), ConfigControlView.TextAlignment.CENTER));
-        return new ConfigPageView(ConfigPageId.ROOT, tr("screen.mc_teamviewer.config.title"), start - 30, controls);
+        return new ConfigPageView(ConfigPageId.ROOT, tr("screen.mc_teamviewer.config.title"), start - 30, controls, fills);
     }
 
     private ConfigPageView displayPage(int width, int height) {
@@ -790,6 +803,7 @@ public final class ConfigUiSession implements ConfigUiController {
 
     private ConfigUiAction disconnect() {
         control.disconnect();
+        control.getNetworkManager().revokeDependencyDownloadApproval();
         return ConfigUiAction.stay();
     }
 

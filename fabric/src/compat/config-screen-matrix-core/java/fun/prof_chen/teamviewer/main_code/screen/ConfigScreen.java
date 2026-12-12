@@ -131,6 +131,9 @@ public final class ConfigScreen extends Screen {
         renderBackground(context);
         super.render(context, mouseX, mouseY, delta);
         ConfigPageView current = session.config().page(pageId, width, height);
+        for (ConfigPageView.Fill fill : current.fills()) {
+            DrawableHelper.fill(context, fill.left(), fill.top(), fill.right(), fill.bottom(), fill.color());
+        }
         textRenderer.drawWithShadow(context, toText(current.title()),
                 width / 2.0F - textRenderer.getWidth(toText(current.title())) / 2.0F,
                 current.titleY(), 0xFFFFFF);

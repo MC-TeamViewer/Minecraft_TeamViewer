@@ -136,6 +136,9 @@ public final class ConfigScreen extends AdapterScreen {
     protected void extractTeamViewState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, Runnable widgets) {
         widgets.run();
         ConfigPageView current = session.config().page(pageId, width, height);
+        for (ConfigPageView.Fill fill : current.fills()) {
+            graphics.fill(fill.left(), fill.top(), fill.right(), fill.bottom(), fill.color());
+        }
         graphics.centeredText(font, toComponent(current.title()), width / 2, current.titleY(), 0xFFFFFFFF);
         for (ConfigControlView control : current.controls()) {
             if (control.kind() == ConfigControlKind.TEXT_FIELD && control.labelBounds() != null) {

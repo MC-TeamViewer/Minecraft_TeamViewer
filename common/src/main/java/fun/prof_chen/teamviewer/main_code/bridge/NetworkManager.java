@@ -93,6 +93,8 @@ public class NetworkManager {
 		void onConnectionStatusChanged(boolean connected);
 	}
 
+	public record DownloadProgress(long received, long total) { }
+
 	public enum ConnectionStage {
 		DISCONNECTED,
 		CONNECTING,
@@ -348,6 +350,7 @@ public class NetworkManager {
 	// 重连意愿标志 - 控制是否应该尝试重连
 	private volatile boolean shouldReconnect = false;
 	private volatile boolean dependencyDownloadApproved;
+	private volatile DownloadProgress dependencyDownloadProgress;
 	private volatile int maxReconnectAttempts = UNLIMITED_RECONNECT_ATTEMPTS;
 	private final AtomicInteger reconnectAttemptsRemaining = new AtomicInteger(UNLIMITED_RECONNECT_ATTEMPTS);
 	private volatile long reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
@@ -630,6 +633,14 @@ public class NetworkManager {
 		dependencyDownloadApproved = true;
 	}
 
+	public void revokeDependencyDownloadApproval() {
+		dependencyDownloadApproved = false;
+	}
+
+	public DownloadProgress getDependencyDownloadProgress() {
+		return dependencyDownloadProgress;
+	}
+
 	/** 调试开关开启时解析 QUIC 密钥导出文件路径;关闭或网关缺失返回空串(= 不收集)。 */
 	private String resolveQuicKeyLogPath() {
 		if (!configGateway.isQuicTlsKeyLogEnabled() || runtimeGateway == null) {
@@ -699,6 +710,15 @@ public class NetworkManager {
 		try {
 			CompletableFuture<Void> socketReady = new CompletableFuture<>();
 			SocketProcess connected = transport.connect(uri, options, new TransportListener() {
+				@Override
+				public void onDependencyDownloadProgress(long received, long total) {
+					synchronized (NetworkManager.this) {
+						if (isCurrentConnectionAttempt(attemptId)) {
+							dependencyDownloadProgress = total > 0 ? new DownloadProgress(received, total) : null;
+						}
+					}
+				}
+
 				@Override
 				public void onOpen(String negotiatedExtensions) {
 					socketReady.thenRun(() -> handleTransportOpen(attemptId, negotiatedExtensions));
@@ -2645,6 +2665,7 @@ public class NetworkManager {
 
 	/** Called under the attempt lock after invalidating the previous attempt ID. */
 	private void cancelPendingTransportConnect() {
+		dependencyDownloadProgress = null;
 		if (pendingTransportConnect != null) {
 			pendingTransportConnect.cancel(true);
 			pendingTransportConnect = null;
