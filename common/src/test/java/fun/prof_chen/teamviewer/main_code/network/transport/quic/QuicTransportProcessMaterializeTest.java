@@ -1,16 +1,25 @@
 package fun.prof_chen.teamviewer.main_code.network.transport.quic;
 
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks cache integrity and read-only reuse for shared game instances. */
 class QuicTransportProcessMaterializeTest {
@@ -81,5 +90,51 @@ class QuicTransportProcessMaterializeTest {
         Files.write(target, corrupt);
         QuicTransportProcess.materialize(NETTY_JAR_NAME, bundleDirectory, false);
         assertArrayEquals(valid, Files.readAllBytes(target));
+    }
+
+    @Test
+    void cancellingWhileReadingAnHttpResponseDoesNotWriteTheDownload(@TempDir Path directory) throws Exception {
+        CountDownLatch bodyStarted = new CountDownLatch(1);
+        CountDownLatch finishBody = new CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/dependency.jar", exchange -> {
+            exchange.sendResponseHeaders(200, 2);
+            try (OutputStream body = exchange.getResponseBody()) {
+                body.write(1);
+                body.flush();
+                bodyStarted.countDown();
+                if (finishBody.await(10, TimeUnit.SECONDS)) {
+                    body.write(2);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+
+        Path target = directory.resolve("dependency.download");
+        CompletableFuture<Throwable> result = new CompletableFuture<>();
+        Thread download = new Thread(() -> {
+            try {
+                String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/dependency.jar";
+                QuicTransportProcess.fetchToFile(url, target, 2);
+                result.complete(null);
+            } catch (Exception error) {
+                result.complete(error);
+            }
+        });
+        download.setDaemon(true);
+        try {
+            download.start();
+            assertTrue(bodyStarted.await(5, TimeUnit.SECONDS));
+            download.interrupt();
+            assertInstanceOf(InterruptedException.class, result.get(5, TimeUnit.SECONDS));
+            assertFalse(Files.exists(target));
+        } finally {
+            finishBody.countDown();
+            server.stop(0);
+        }
     }
 }

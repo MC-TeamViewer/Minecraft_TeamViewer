@@ -4,6 +4,12 @@ import fun.prof_chen.teamviewer.main_code.network.abstraction.SocketProcess;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportListener;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportOptions;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportProcess;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.Dispatcher;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -11,7 +17,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -24,8 +29,13 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
 /** Loads the QUIC core and its matching Netty dependencies in an isolated class loader. */
@@ -49,6 +59,7 @@ public final class QuicTransportProcess implements TransportProcess {
 
     /** 每个进程只加载一次:native 已绑定到 loader,无法卸载。 */
     private static final AtomicReference<Object> sharedCore = new AtomicReference<>();
+    private static final ReentrantLock CORE_INIT_LOCK = new ReentrantLock();
 
     private final Path cacheDirectory;
     private final Set<Path> invalidDownloads = ConcurrentHashMap.newKeySet();
@@ -66,12 +77,17 @@ public final class QuicTransportProcess implements TransportProcess {
         Objects.requireNonNull(listener, "listener");
         try {
             Object core = ensureCore(options.dependencyDownloadApproved());
+            checkConnectInterrupted();
             Method connect = core.getClass().getMethod(
                     "connect", String.class, TransportOptions.class, TransportListener.class);
             // 包私有类跨 loader 反射进入:setAccessible 越过类级可见性检查。
             connect.setAccessible(true);
             return (SocketProcess) connect.invoke(core, uri, options, listener);
         } catch (Exception error) {
+            if (error instanceof InterruptedException || error.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                return DEAD_SOCKET;
+            }
             // 与 OkHttp 门同约定:connect 不抛受检异常,同步失败走 onFailure,
             // 由 NetworkManager 统一记录并调度重连。
             listener.onFailure(new IOException(
@@ -143,18 +159,21 @@ public final class QuicTransportProcess implements TransportProcess {
         return jars;
     }
 
-    private Object ensureCore(boolean downloadApproved) throws IOException {
-        synchronized (QuicTransportProcess.class) {
+    private Object ensureCore(boolean downloadApproved) throws IOException, InterruptedException {
+        CORE_INIT_LOCK.lockInterruptibly();
+        try {
             Object core = sharedCore.get();
             if (core == null) {
                 core = buildCore(downloadApproved);
                 sharedCore.set(core);
             }
             return core;
+        } finally {
+            CORE_INIT_LOCK.unlock();
         }
     }
 
-    private Object buildCore(boolean downloadApproved) throws IOException {
+    private Object buildCore(boolean downloadApproved) throws IOException, InterruptedException {
         String classifier = platformClassifier();
         if (classifier == null) {
             throw new IOException("QUIC transport is not available on this platform ("
@@ -183,6 +202,7 @@ public final class QuicTransportProcess implements TransportProcess {
         if (confirmationRequired) {
             throw new DownloadRequired();
         }
+        checkConnectInterrupted();
 
         URL[] urls = jars.stream()
                 .map(QuicTransportProcess::toUrl)
@@ -232,7 +252,8 @@ public final class QuicTransportProcess implements TransportProcess {
     }
 
     static Path materialize(String jarName, Path bundleDirectory, boolean downloadApproved)
-            throws IOException {
+            throws IOException, InterruptedException {
+        checkConnectInterrupted();
         Path target = bundleDirectory.resolve(jarName);
         Download expected = Downloads.get(jarName);
         if (expected != null && matches(target, expected)) {
@@ -265,6 +286,7 @@ public final class QuicTransportProcess implements TransportProcess {
         Path temporary = tempSibling(target, ".download");
         try {
             fetchToFile(url, temporary, expected.size());
+            checkConnectInterrupted();
             installVerified(temporary, target, expected);
         } finally {
             Files.deleteIfExists(temporary);
@@ -318,33 +340,64 @@ public final class QuicTransportProcess implements TransportProcess {
         }
     }
 
-    private static void fetchToFile(String url, Path target, long size) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(30_000);
-        try {
-            int status = connection.getResponseCode();
-            if (status != 200) {
-                throw new IOException("Download failed with HTTP " + status + ": " + url);
+    private static void checkConnectInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("QUIC connection cancelled");
+        }
+    }
+
+    private static final class DownloadClient {
+        private static final OkHttpClient HTTP = new OkHttpClient.Builder()
+                .dispatcher(new Dispatcher(Executors.newCachedThreadPool(task -> {
+                    Thread thread = new Thread(task, "teamviewrelay-quic-download");
+                    thread.setDaemon(true);
+                    return thread;
+                })))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .followSslRedirects(false)
+                .build();
+    }
+
+    static void fetchToFile(String url, Path target, long size) throws IOException, InterruptedException {
+        checkConnectInterrupted();
+        int expectedBytes = Math.toIntExact(size);
+        int readLimit = Math.addExact(expectedBytes, 1);
+        CompletableFuture<byte[]> downloaded = new CompletableFuture<>();
+        Call call = DownloadClient.HTTP.newCall(new Request.Builder().url(url).build());
+        call.enqueue(new Callback() {
+            @Override
+            public void onFailure(Call failed, IOException error) {
+                downloaded.completeExceptionally(error);
             }
-            try (InputStream input = connection.getInputStream();
-                 OutputStream output = Files.newOutputStream(target)) {
-                byte[] buffer = new byte[8192];
-                long remaining = size;
-                while (remaining > 0) {
-                    int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
-                    if (read < 0) {
-                        throw new IOException("Incomplete QUIC dependency: " + url);
+
+            @Override
+            public void onResponse(Call completed, Response response) {
+                byte[] bytes;
+                try (response) {
+                    if (response.code() != 200) {
+                        throw new IOException("Download failed with HTTP " + response.code() + ": " + url);
                     }
-                    output.write(buffer, 0, read);
-                    remaining -= read;
+                    bytes = response.body().byteStream().readNBytes(readLimit);
+                    if (bytes.length != expectedBytes) {
+                        throw new IOException("Unexpected QUIC dependency size: " + url);
+                    }
+                } catch (IOException error) {
+                    downloaded.completeExceptionally(error);
+                    return;
                 }
-                if (input.read() != -1) {
-                    throw new IOException("QUIC dependency exceeds expected size: " + url);
-                }
+                downloaded.complete(bytes);
             }
-        } finally {
-            connection.disconnect();
+        });
+        try {
+            byte[] bytes = downloaded.get();
+            checkConnectInterrupted();
+            Files.write(target, bytes);
+        } catch (InterruptedException error) {
+            call.cancel();
+            throw error;
+        } catch (ExecutionException error) {
+            throw new IOException("QUIC dependency download failed: " + url, error.getCause());
         }
     }
 

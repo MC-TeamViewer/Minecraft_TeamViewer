@@ -2,6 +2,7 @@ package fun.prof_chen.teamviewer.main_code.bridge;
 
 import fun.prof_chen.teamviewer.main_code.config.Config;
 import fun.prof_chen.teamviewer.main_code.model.RemotePlayerInfo;
+import fun.prof_chen.teamviewer.main_code.model.SharedWaypointInfo;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.RuntimeGateway;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.SocketProcess;
 import fun.prof_chen.teamviewer.main_code.network.abstraction.TransportListener;
@@ -11,7 +12,9 @@ import fun.prof_chen.teamviewer.main_code.network.proto.PlayerDelta;
 import fun.prof_chen.teamviewer.main_code.network.proto.PlayerPatchScope;
 import fun.prof_chen.teamviewer.main_code.network.proto.PlayerReportBundle;
 import fun.prof_chen.teamviewer.main_code.network.proto.PlayerUpsert;
+import fun.prof_chen.teamviewer.main_code.network.proto.SnapshotFull;
 import fun.prof_chen.teamviewer.main_code.network.proto.UnreliableChannel;
+import fun.prof_chen.teamviewer.main_code.network.proto.WaypointData;
 import fun.prof_chen.teamviewer.main_code.network.proto.WireChannel;
 import fun.prof_chen.teamviewer.main_code.network.proto.WireEnvelope;
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +26,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,21 +38,23 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NetworkManagerMovementTest {
-    private final Map<UUID, RemotePlayerInfo> players = new HashMap<>();
-    private final List<TestSocket> sockets = new ArrayList<>();
-    private final NetworkManager network = new NetworkManager(players, new RuntimeGateway() {
+    private static final RuntimeGateway RUNTIME = new RuntimeGateway() {
         public String getCurrentDimensionId() { return "minecraft:overworld"; }
         public UUID getLocalPlayerId() { return null; }
         public String getClientProgramVersion() { return "test"; }
         public Path getLogsDirectory() { return Path.of("."); }
-    }, (uri, options, listener) -> {
+    };
+    private final Config config = new Config();
+    private final Map<UUID, RemotePlayerInfo> players = new HashMap<>();
+    private final List<TestSocket> sockets = new ArrayList<>();
+    private final NetworkManager network = new NetworkManager(players, RUNTIME, (uri, options, listener) -> {
         TestSocket socket = new TestSocket(listener);
         sockets.add(socket);
         return socket;
     });
 
     NetworkManagerMovementTest() {
-        NetworkManager.setConfigGateway(new Config());
+        NetworkManager.setConfigGateway(config);
     }
 
     @AfterEach
@@ -58,7 +67,7 @@ class NetworkManagerMovementTest {
     void lateDatagramsCannotRewindOrRecreatePlayers() {
         network.connect();
         TestSocket socket = sockets.get(0);
-        open(socket);
+        open(network, socket);
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
 
@@ -89,7 +98,7 @@ class NetworkManagerMovementTest {
     void uplinkSharesSequenceAcrossDatagramAndReliableRoster() {
         network.connect();
         TestSocket socket = sockets.get(0);
-        open(socket);
+        open(network, socket);
         UUID player = UUID.randomUUID();
         network.sendPlayersUpdate(player, Map.of(player, Map.of("x", 1.0, "y", 64.0,
                 "z", 3.0, "dimension", "minecraft:overworld")));
@@ -113,14 +122,115 @@ class NetworkManagerMovementTest {
         Thread.sleep(1_100);
         network.connect();
         TestSocket manual = sockets.get(1);
-        open(manual);
+        open(network, manual);
         assertEquals(2, sockets.size());
         assertNull(manual.closeReason);
     }
 
-    private void open(TestSocket socket) {
-        socket.listener.onOpen("");
+    @Test
+    void fullSnapshotsRemoveOnlyMissingRemoteWaypoints() {
+        Map<String, SharedWaypointInfo> visible = new HashMap<>();
+        List<String> deleted = new ArrayList<>();
+        network.addWaypointUpdateListener(new NetworkManager.WaypointUpdateListener() {
+            @Override
+            public void onWaypointsReceived(Map<String, SharedWaypointInfo> waypoints) {
+                visible.putAll(waypoints);
+            }
+
+            @Override
+            public void onWaypointsDeleted(List<String> waypointIds) {
+                deleted.addAll(waypointIds);
+                waypointIds.forEach(visible::remove);
+            }
+        });
+        network.connect();
+        TestSocket socket = sockets.get(0);
+        open(network, socket);
+        WaypointData waypoint = WaypointData.newBuilder().setX(1).setY(64).setZ(3)
+                .setDimension("minecraft:overworld").setName("Shared marker").build();
+        snapshot(socket, SnapshotFull.newBuilder().putWaypoints("A", waypoint).putWaypoints("B", waypoint));
+        assertEquals(Set.of("A", "B"), visible.keySet());
+        visible.put("local", visible.get("A"));
+
+        snapshot(socket, SnapshotFull.newBuilder().putWaypoints("A", waypoint.toBuilder().setX(2).build()));
+        assertEquals(Set.of("A", "local"), visible.keySet());
+        assertEquals(2, visible.get("A").x());
+        assertEquals(List.of("B"), deleted);
+
+        snapshot(socket, SnapshotFull.newBuilder());
+        assertEquals(Set.of("local"), visible.keySet());
+        assertEquals(List.of("B", "A"), deleted);
+    }
+
+    @Test
+    void manualReconnectCancelsQuicInitializationAndClosesLateSocket() throws Exception {
+        CountDownLatch oldStarted = new CountDownLatch(1);
+        CountDownLatch oldInterrupted = new CountDownLatch(1);
+        CompletableFuture<Void> releaseOld = new CompletableFuture<>();
+        CompletableFuture<TestSocket> oldSocket = new CompletableFuture<>();
+        CompletableFuture<TestSocket> newSocket = new CompletableFuture<>();
+        NetworkManager quic = new NetworkManager(new HashMap<>(), RUNTIME, (uri, options, listener) -> {
+            TestSocket socket = new TestSocket(listener);
+            if (uri.equals("quic://old.example:443")) {
+                oldSocket.complete(socket);
+                oldStarted.countDown();
+                try {
+                    releaseOld.get();
+                } catch (InterruptedException cancelled) {
+                    oldInterrupted.countDown();
+                    // Model a transport call which still takes time to unwind after cancellation.
+                    releaseOld.join();
+                } catch (java.util.concurrent.ExecutionException error) {
+                    throw new AssertionError(error);
+                }
+            } else {
+                newSocket.complete(socket);
+            }
+            return socket;
+        });
+        try {
+            config.setServerURL("quic://old.example:443");
+            quic.connect();
+            assertTrue(oldStarted.await(5, TimeUnit.SECONDS));
+            quic.disconnect();
+            assertTrue(oldInterrupted.await(5, TimeUnit.SECONDS));
+
+            config.setServerURL("quic://new.example:443");
+            quic.connect();
+            TestSocket replacement = newSocket.get(5, TimeUnit.SECONDS);
+            TestSocket superseded = oldSocket.get(5, TimeUnit.SECONDS);
+            releaseOld.complete(null);
+            assertTrue(superseded.closed.await(5, TimeUnit.SECONDS));
+            assertEquals("superseded", superseded.closeReason);
+
+            open(quic, replacement);
+            superseded.listener.onFailure(new IOException("stale failure"));
+            quic.pumpMainThreadTasks();
+            assertTrue(quic.isConnected());
+            assertNull(replacement.closeReason);
+        } finally {
+            releaseOld.complete(null);
+            quic.disconnect();
+        }
+    }
+
+    private void snapshot(TestSocket socket, SnapshotFull.Builder snapshot) {
+        socket.listener.onBinaryMessage(WireEnvelope.newBuilder().setChannel(WireChannel.WIRE_CHANNEL_WEB_MAP)
+                .setSnapshotFull(snapshot).build().toByteArray());
         network.pumpMainThreadTasks();
+    }
+
+    private static void open(NetworkManager network, TestSocket socket) {
+        socket.listener.onOpen("");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            network.pumpMainThreadTasks();
+            if (network.getConnectionStage() == NetworkManager.ConnectionStage.CONNECTED_HANDSHAKING) {
+                break;
+            }
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        } while (System.nanoTime() < deadline);
+        assertEquals(NetworkManager.ConnectionStage.CONNECTED_HANDSHAKING, network.getConnectionStage());
         socket.listener.onBinaryMessage(WireEnvelope.newBuilder().setHandshakeAck(
                 HandshakeAck.newBuilder().setReady(true).setNetworkProtocolVersion("0.9.0")
                         .addUnreliableChannelsAccepted(UnreliableChannel.UNRELIABLE_CHANNEL_MOVEMENT)
@@ -154,6 +264,7 @@ class NetworkManagerMovementTest {
         private final TransportListener listener;
         private final List<PlayerReportBundle> reliableReports = new ArrayList<>();
         private final List<PlayerReportBundle> datagramReports = new ArrayList<>();
+        private final CountDownLatch closed = new CountDownLatch(1);
         private String closeReason;
 
         private TestSocket(TransportListener listener) {
@@ -166,7 +277,10 @@ class NetworkManagerMovementTest {
             return true;
         }
         public boolean supportsDatagram() { return true; }
-        public void close(int statusCode, String reason) { closeReason = reason; }
+        public void close(int statusCode, String reason) {
+            closeReason = reason;
+            closed.countDown();
+        }
 
         private static void recordReport(byte[] payload, List<PlayerReportBundle> reports) {
             try {

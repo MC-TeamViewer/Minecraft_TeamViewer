@@ -95,6 +95,7 @@ final class QuicTransportCore {
     public static SocketProcess connect(String uri, TransportOptions options, TransportListener listener)
             throws Exception {
         InetSocketAddress serverAddress = parseServerAddress(uri);
+        checkConnectInterrupted();
         // ALPN 即压缩套:总开关关闭或 plain 套只报基础协议;其余按偏好报
         // 套内列表。服务端从客户端列表中择一,故列表即能力上界。
         String suite = TransportOptions.normalizeSuite(options.compressionSuite());
@@ -143,14 +144,34 @@ final class QuicTransportCore {
                         .initialMaxStreamsUnidirectional(16)
                         .build());
 
+        checkConnectInterrupted();
         ChannelFuture bindFuture = udpBootstrap.bind(0);
-        if (!bindFuture.await(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS) || !bindFuture.isSuccess()) {
-            throw new IOException("local UDP bind failed: " + bindFuture.cause());
+        boolean started = false;
+        try {
+            if (!bindFuture.await(IO_TIMEOUT_SECONDS, TimeUnit.SECONDS) || !bindFuture.isSuccess()) {
+                throw new IOException("local UDP bind failed: " + bindFuture.cause());
+            }
+            checkConnectInterrupted();
+            DatagramChannel udpChannel = (DatagramChannel) bindFuture.channel();
+            QuicSession session = new QuicSession(listener, udpChannel, keyLogWriter);
+            session.start(serverAddress);
+            started = true;
+            return session;
+        } finally {
+            if (!started) {
+                bindFuture.addListener(result -> {
+                    if (result.isSuccess()) {
+                        bindFuture.channel().close();
+                    }
+                });
+            }
         }
-        DatagramChannel udpChannel = (DatagramChannel) bindFuture.channel();
-        QuicSession session = new QuicSession(listener, udpChannel, keyLogWriter);
-        session.start(serverAddress);
-        return session;
+    }
+
+    private static void checkConnectInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("QUIC connection cancelled");
+        }
     }
 
     private static InetSocketAddress parseServerAddress(String uri) {

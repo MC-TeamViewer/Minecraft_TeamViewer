@@ -57,6 +57,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -310,6 +311,12 @@ public class NetworkManager {
 		return thread;
 	});
 	private ScheduledFuture<?> pendingReconnect;
+	private final ExecutorService transportConnectExecutor = Executors.newCachedThreadPool(task -> {
+		Thread thread = new Thread(task, "teamviewrelay-transport-connect");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private Future<?> pendingTransportConnect;
 	private final ExecutorService digestExecutor = Executors.newSingleThreadExecutor(task -> {
 		Thread thread = new Thread(task, "teamviewrelay-digest");
 		thread.setDaemon(true);
@@ -675,7 +682,11 @@ public class NetworkManager {
 				configGateway.getCompressionSuite(), configGateway.isWsPlainNoDeflate(), quicKeyLogPath,
 				downloadApproved);
 		if (dependencyDownloadPending || SchemeRoutingTransportProcess.usesQuic(uri)) {
-			reconnectExecutor.execute(() -> connectTransport(attemptId, uri, options));
+			synchronized (this) {
+				if (isCurrentConnectionAttempt(attemptId)) {
+					pendingTransportConnect = transportConnectExecutor.submit(() -> connectTransport(attemptId, uri, options));
+				}
+			}
 		} else {
 			connectTransport(attemptId, uri, options);
 		}
@@ -725,6 +736,7 @@ public class NetworkManager {
 			});
 			synchronized (this) {
 				if (isCurrentConnectionAttempt(attemptId)) {
+					pendingTransportConnect = null;
 					this.socket = connected;
 				} else if (connected != null) {
 					connected.close(1000, "superseded");
@@ -1709,8 +1721,13 @@ public class NetworkManager {
 
 		Map<String, Object> waypoints = objectMap(packet.waypoints);
 		if (packet.waypoints != null) {
+			List<String> removedWaypointIds = new ArrayList<>(remoteWaypointDataCache.keySet());
 			remoteWaypointDataCache.clear();
 			Map<String, SharedWaypointInfo> receivedWaypoints = parseWaypointsFromObject(waypoints);
+			removedWaypointIds.removeAll(receivedWaypoints.keySet());
+			if (!removedWaypointIds.isEmpty()) {
+				notifyWaypointsDeleted(removedWaypointIds);
+			}
 			if (!receivedWaypoints.isEmpty()) {
 				notifyWaypointsReceived(receivedWaypoints);
 			}
@@ -2596,6 +2613,7 @@ public class NetworkManager {
 	private synchronized long beginConnectionAttempt() {
 		connectionAttemptSequence++;
 		activeConnectionAttemptId = connectionAttemptSequence;
+		cancelPendingTransportConnect();
 		synchronized (outboundStateLock) {
 			outboundEpoch++;
 		}
@@ -2620,8 +2638,17 @@ public class NetworkManager {
 			return;
 		}
 		activeConnectionAttemptId = 0L;
+		cancelPendingTransportConnect();
 		handshakeSent = false;
 		handshakeCompleted = false;
+	}
+
+	/** Called under the attempt lock after invalidating the previous attempt ID. */
+	private void cancelPendingTransportConnect() {
+		if (pendingTransportConnect != null) {
+			pendingTransportConnect.cancel(true);
+			pendingTransportConnect = null;
+		}
 	}
 
 	private int normalizeReconnectAttempts(int attempts) {
