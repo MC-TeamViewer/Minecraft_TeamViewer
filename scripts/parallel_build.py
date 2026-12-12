@@ -7,6 +7,7 @@ import argparse
 import collections
 import os
 import pathlib
+import re
 import shlex
 import signal
 import subprocess
@@ -21,8 +22,10 @@ import minecraft_targets
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GIB = 1024**3
 SYSTEM_MEMORY_RESERVE = 2 * GIB
-MEMORY_PER_BUILD = 2 * GIB
+# Include the Gradle daemon and its child JVMs for cold NeoForge builds.
+MEMORY_PER_BUILD = 7 * GIB
 MAX_AUTOMATIC_JOBS = 8
+MAX_WORKERS_PER_BUILD = 2
 SHARED_OUTPUT_MARKERS = (
     "common/build/classes/java/main/fun/prof_chen/teamviewer/main_code/client/ClientApplication.class",
     "common-sdk/build/classes/java/main/fun/prof_chen/teamviewer/main_code/client/sdk/ClientAdapterFactory.class",
@@ -78,47 +81,122 @@ def effective_cpu_count() -> int:
     return detected
 
 
-def available_memory_bytes() -> int | None:
-    candidates: list[int] = []
+def _linux_host_available_memory() -> int | None:
     meminfo = _read_text(pathlib.Path("/proc/meminfo"))
     if meminfo:
         for line in meminfo.splitlines():
             if line.startswith("MemAvailable:"):
                 try:
-                    candidates.append(int(line.split()[1]) * 1024)
+                    return int(line.split()[1]) * 1024
                 except (IndexError, ValueError):
-                    pass
-                break
+                    return None
+    return None
 
-    for maximum_path, current_path in (
-        (pathlib.Path("/sys/fs/cgroup/memory.max"), pathlib.Path("/sys/fs/cgroup/memory.current")),
-        (
-            pathlib.Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
-            pathlib.Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
-        ),
-    ):
-        maximum = _read_text(maximum_path)
-        current = _read_text(current_path)
-        if maximum is None or current is None or maximum == "max":
+
+def _cgroup_path(value: str) -> str:
+    # mountinfo encodes spaces, tabs, newlines and backslashes as octal escapes.
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+
+
+def _linux_cgroup_available_memory() -> int | None:
+    groups = _read_text(pathlib.Path("/proc/self/cgroup")) or ""
+    mounts = _read_text(pathlib.Path("/proc/self/mountinfo")) or ""
+    memberships: dict[str, pathlib.PurePosixPath] = {}
+    for line in groups.splitlines():
+        _, controllers, group = line.split(":", 2)
+        if not controllers:
+            memberships["cgroup2"] = pathlib.PurePosixPath(group)
+        elif "memory" in controllers.split(","):
+            memberships["cgroup"] = pathlib.PurePosixPath(group)
+
+    candidates: list[int] = []
+    for line in mounts.splitlines():
+        mount_info, _, filesystem_info = line.partition(" - ")
+        filesystem = filesystem_info.split()
+        if not filesystem or filesystem[0] not in memberships:
             continue
-        try:
-            maximum_bytes = int(maximum)
-            current_bytes = int(current)
-            if 0 < maximum_bytes < (1 << 60):
-                candidates.append(max(0, maximum_bytes - current_bytes))
-        except ValueError:
+        kind, _, super_options = filesystem
+        if kind == "cgroup":
+            if "memory" not in super_options.split(","):
+                continue
+            limit_name, usage_name = "memory.limit_in_bytes", "memory.usage_in_bytes"
+        else:
+            limit_name, usage_name = "memory.max", "memory.current"
+
+        group = memberships[kind]
+        root, mount_point = map(_cgroup_path, mount_info.split()[3:5])
+        mount_path = pathlib.Path(mount_point)
+        if not group.is_relative_to(root) or ".." in group.parts:
             continue
+        directory = mount_path / group.relative_to(root)
+        while True:
+            limit = _read_text(directory / limit_name)
+            usage = _read_text(directory / usage_name)
+            # v1 represents an unlimited group with a value near LONG_MAX.
+            if limit and limit.isdigit() and usage and usage.isdigit() and int(limit) < (1 << 60):
+                candidates.append(max(0, int(limit) - int(usage)))
+            if directory == mount_path:
+                break
+            directory = directory.parent
     return min(candidates) if candidates else None
 
 
+def _macos_available_memory() -> int | None:
+    try:
+        stats = subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    page_size = re.search(r"page size of (\d+) bytes", stats)
+    free = re.search(r"^Pages free:\s+(\d+)\.", stats, re.MULTILINE)
+    inactive = re.search(r"^Pages inactive:\s+(\d+)\.", stats, re.MULTILINE)
+    if page_size and free and inactive:
+        return int(page_size[1]) * (int(free[1]) + int(inactive[1]))
+    return None
+
+
+def _windows_available_memory() -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_uint32),
+            ("dwMemoryLoad", ctypes.c_uint32),
+            ("ullTotalPhys", ctypes.c_uint64),
+            ("ullAvailPhys", ctypes.c_uint64),
+            ("ullTotalPageFile", ctypes.c_uint64),
+            ("ullAvailPageFile", ctypes.c_uint64),
+            ("ullTotalVirtual", ctypes.c_uint64),
+            ("ullAvailVirtual", ctypes.c_uint64),
+            ("ullAvailExtendedVirtual", ctypes.c_uint64),
+        ]
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(status)
+    get_status = ctypes.windll.kernel32.GlobalMemoryStatusEx
+    get_status.argtypes = [ctypes.POINTER(MemoryStatus)]
+    get_status.restype = wintypes.BOOL
+    if get_status(ctypes.byref(status)):
+        return status.ullAvailPhys
+    return None
+
+
+def available_memory_bytes() -> int | None:
+    if sys.platform == "linux":
+        linux_memory = (_linux_host_available_memory(), _linux_cgroup_available_memory())
+        return min((value for value in linux_memory if value is not None), default=None)
+    if sys.platform == "darwin":
+        return _macos_available_memory()
+    if sys.platform == "win32":
+        return _windows_available_memory()
+    return None
+
+
 def automatic_job_count(cpu_count: int, available_memory: int | None) -> int:
-    cpu_jobs = max(1, cpu_count)
     if available_memory is None:
-        memory_jobs = 4
-    else:
-        usable = max(0, available_memory - SYSTEM_MEMORY_RESERVE)
-        memory_jobs = max(1, usable // MEMORY_PER_BUILD)
-    return max(1, min(MAX_AUTOMATIC_JOBS, cpu_jobs, memory_jobs))
+        return 1
+    usable = max(0, available_memory - SYSTEM_MEMORY_RESERVE)
+    return max(1, min(MAX_AUTOMATIC_JOBS, cpu_count, usable // MEMORY_PER_BUILD))
 
 
 def resolve_job_count(value: str, cpu_count: int, available_memory: int | None) -> int:
@@ -359,7 +437,7 @@ def main() -> int:
         concurrency = resolve_job_count(args.jobs, cpus, available_memory)
     except ValueError as error:
         parser.error(str(error))
-    workers = max(1, cpus // concurrency)
+    workers = max(1, min(MAX_WORKERS_PER_BUILD, cpus // concurrency))
     memory_text = "unknown" if available_memory is None else f"{available_memory / GIB:.1f} GiB"
     print(
         f"Parallel stage {args.stage}: jobs={concurrency}, Gradle workers/job={workers}, "

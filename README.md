@@ -123,9 +123,11 @@ task build
 
 该任务会从版本清单读取全部 Fabric 发布家族和精确 Minecraft runtime，构建全部
 NeoForge 目标、组装 Fabric 与 NeoForge 两个 All-in-One，最后按同一份规范化清单校验发布文件。
-Adapter 构建和精确 Fabric runtime 检查会按 CPU、cgroup 配额和可用内存自动并行；公共 runtime
-准备及两个 All-in-One 的组装保持串行。每个 Gradle 任务预算 2 GiB，另外为系统预留 2 GiB，
-自动并发最多为 8。可以显式调整并发数，低内存或排障时用 `JOBS=1` 恢复串行：
+Adapter 构建和精确 Fabric runtime 检查会按 CPU 和可用内存自动并行。Linux 还会计入当前 cgroup
+及其父组的内存余量，macOS 和 Windows 读取系统可用物理内存。自动并发按每路 7 GiB 估算，
+另为系统预留 2 GiB，最多启动 8 路，每路最多使用 2 个 Gradle worker。内存探测失败时使用单路。
+公共 runtime 准备及两个 All-in-One 的组装保持串行。可以显式调整并发数，低内存或排障时用
+`JOBS=1` 恢复串行。
 
 ```bash
 task build JOBS=4
