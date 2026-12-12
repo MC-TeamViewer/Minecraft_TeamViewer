@@ -1,7 +1,10 @@
 # Changelog
 
-## v0.10.0-alpha.11-proto0.9.0
+## v0.10.0-alpha.11-proto0.9.2
 
+- Mod 支持 WebTransport，可与网页共用 `https://host:8766`。WebSocket 与 WebTransport 使用根路径和已有首帧握手识别身份，保留历史路径。旧配置中的 HTTP(S) 地址仍按 WebSocket 语义迁移。
+- `QUIC-On-Demand` 版只在使用 WebTransport 时额外下载 HTTP/3 依赖。裸 QUIC 和 WebSocket 不需要该依赖。
+- 协议升级至 `0.9.2`，最低兼容版本仍为 `0.6.1`。支持上报玩家 UUID 来源及显示可信位置源的敌对标记，手动标记优先。
 - 支持 Minecraft 26.3 和 26.4 的 Fabric 与 NeoForge 独立包和 All-in-One。NeoForge 26.4 使用 beta Loader。Fabric 26.4 的 JourneyMap 联动暂不可用。
 - Minecraft 26.2–26.4 的配置页默认键改为单引号键 `'`，避开原版好友列表的 `O` 键。
 - Fabric 与 NeoForge 的独立包和 All-in-One 均提供内嵌 QUIC 版及 `QUIC-On-Demand` 版。按需版仅在玩家确认后，才从 Maven Central 下载当前系统需要的 Netty 依赖。下载完成后校验 SHA-256 并复用本地缓存。

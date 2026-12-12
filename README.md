@@ -1,7 +1,7 @@
 # TeamViewRelay Mod
 
 TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野、实体、战术报点和共享路标。
-本仓库版本为 `v0.10.0-alpha.11-proto0.9.0`。支持范围如下：
+本仓库版本为 `v0.10.0-alpha.11-proto0.9.2`。支持范围如下：
 
 | 安装产物 | Loader | 可运行的 Minecraft 版本 |
 | --- | --- | --- |
@@ -236,6 +236,7 @@ Minecraft 26.1.2 + JourneyMap 6.0.5 的小地图只绘制当前视口内的 Rela
   新输入的非本机 `ws://` 会升级为 `wss://`。旧配置中的 HTTP(S) 地址按原 WebSocket 语义迁移为 WS(S)，
   不改变原有路径。如要切换到 WT，请在游戏配置页重新输入 HTTPS 地址。
 - 历史兼容（Legacy）：旧后端请显式填写 WS `/mc-client`（Mod）、`/web-map/ws`（网页）或 WT `/web-map/wt`。
+  `/mc-client` 仅用于 WebSocket。若 WebTransport 返回 HTTP 404，请检查地址，改用根路径或 `/web-map/wt`。
   已配置的历史路径和自定义代理路径保留，不探测或自动切换路径。请先升级后端再使用根入口。
 
 ### 常用操作
@@ -328,8 +329,8 @@ task check-fabric-runtime RUNTIME=1.21
 
 - Minecraft 支持范围以 `gradle/minecraft-versions.properties` 为唯一来源；运行
   `python3 scripts/minecraft_targets.py list-fabric`、`list-neoforge` 或 `list-official` 查询
-- Mod：`v0.10.0-alpha.11-proto0.9.0`
-- 协议版本：`0.9.0`
+- Mod：`v0.10.0-alpha.11-proto0.9.2`
+- 协议版本：`0.9.2`
 - 最低兼容协议版本：`0.6.1`
 
 子模块与协议仓库：
@@ -342,12 +343,12 @@ task check-fabric-runtime RUNTIME=1.21
 
 ```bash
 git -C third_party/TeamViewRelay-Protocol fetch --tags
-git -C third_party/TeamViewRelay-Protocol checkout proto/v0.7.1
+git -C third_party/TeamViewRelay-Protocol checkout proto/v0.9.2-alpha.1
 git add third_party/TeamViewRelay-Protocol
 ./gradlew build
 ```
 
-版本号采用“双版本号”约定，例如当前的 `v0.8.7-proto0.7.1`：
+版本号采用“双版本号”约定，例如 `v0.10.0-alpha.11-proto0.9.2`：
 
 - 前半段是程序版本号，用于表示 Mod 自身功能迭代
 - 后半段是网络协议版本号，用于表示可与哪些配套组件互通
