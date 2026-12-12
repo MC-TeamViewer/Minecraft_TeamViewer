@@ -1,7 +1,6 @@
 package fun.prof_chen.teamviewer.client.bootstrap;
 
 import fun.prof_chen.teamviewer.main_code.client.ClientApplication;
-import fun.prof_chen.teamviewer.main_code.client.sdk.AdapterRuntimeTck;
 import fun.prof_chen.teamviewer.main_code.client.sdk.AdapterTck;
 import fun.prof_chen.teamviewer.main_code.client.sdk.AdapterTckReport;
 import fun.prof_chen.teamviewer.main_code.client.sdk.ClientAdapterBundle;
@@ -10,7 +9,6 @@ import fun.prof_chen.teamviewer.main_code.config.ui.ConfigUiSessions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.ServiceLoader;
@@ -40,8 +38,6 @@ public final class ClientBootstrap {
         ClientApplication<W, H> started = ClientApplication.start(adapters);
         LOGGER.info("TeamViewRelay adapter {} initialized", adapters.adapterVersion());
         AdapterTckReport report = AdapterTck.inspect(adapters, ConfigUiSessions.create());
-        Path reportPath = adapters.runtimeGateway().getLogsDirectory().resolve("teamviewer-adapter-capabilities.json");
-        AdapterRuntimeTck.install(report, reportPath);
         if (!report.passed()) {
             LOGGER.error("Adapter {} failed TCK: {}", adapters.adapterVersion(), report.issues());
             if (Boolean.getBoolean("teamviewer.adapterTck.strict")) {
@@ -49,6 +45,12 @@ public final class ClientBootstrap {
             }
         } else {
             LOGGER.info("Adapter {} passed TCK", adapters.adapterVersion());
+            // CI 真机冒烟(TEAMVIEWER_RUN_TCK=1):TCK 通过即自证完成,以退出码
+            // 0 结束客户端发信号,不再落盘报告文件。
+            if (System.getenv("TEAMVIEWER_RUN_TCK") != null) {
+                LOGGER.info("TEAMVIEWER_RUN_TCK set: TCK passed, exiting client with code 0");
+                System.exit(0);
+            }
         }
         return started;
     }

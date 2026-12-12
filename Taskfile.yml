@@ -115,19 +115,13 @@ tasks:
           if [ "${TEAMVIEWER_RUN_TCK:-0}" = "1" ]; then
             command -v xvfb-run >/dev/null
             if [ "$kind" = "legacy" ]; then
-              report="neoforge-legacy/run/{{.TARGET}}/logs/teamviewer-adapter-capabilities.json"
-              python3 scripts/run_adapter_tck.py --report "$report" --timeout 300 -- \
+              python3 scripts/run_adapter_tck.py --timeout 300 -- \
                 xvfb-run -a env JAVA_HOME="$java_home" {{.GRADLE}} --no-daemon -p neoforge-legacy \
                 -Pneoforge_target="{{.TARGET}}" -Pneoforge_runtime_version="{{.NEOFORGE_RUNTIME}}" \
                 -Padapter_tck_runtime=true runClient
             else
               default_target="$(python3 scripts/minecraft_targets.py default-neoforge-target)"
-              if [ "{{.TARGET}}" = "$default_target" ]; then
-                report="neoforge/run/logs/teamviewer-adapter-capabilities.json"
-              else
-                report="neoforge/run/{{.TARGET}}/logs/teamviewer-adapter-capabilities.json"
-              fi
-              python3 scripts/run_adapter_tck.py --report "$report" --timeout 300 -- \
+              python3 scripts/run_adapter_tck.py --timeout 300 -- \
                 xvfb-run -a env JAVA_HOME="$java_home" {{.GRADLE}} --no-daemon \
                 -Pneoforge_target="{{.TARGET}}" -Pneoforge_runtime_version="{{.NEOFORGE_RUNTIME}}" \
                 -Padapter_tck_runtime=true :neoforge:runClient

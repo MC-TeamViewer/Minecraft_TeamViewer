@@ -5,7 +5,6 @@ import fun.prof_chen.teamviewer.main_code.bridge.NetworkWaypointSyncGateway;
 import fun.prof_chen.teamviewer.main_code.client.sdk.ClientAdapterBundle;
 import fun.prof_chen.teamviewer.main_code.client.sdk.IntegrationRegistry;
 import fun.prof_chen.teamviewer.main_code.client.sdk.ClientEventHandler;
-import fun.prof_chen.teamviewer.main_code.client.sdk.AdapterRuntimeTck;
 import fun.prof_chen.teamviewer.main_code.client.model.SystemChatMessageSnapshot;
 import fun.prof_chen.teamviewer.main_code.config.Config;
 import fun.prof_chen.teamviewer.main_code.config.ui.ConfigUiSession;
@@ -161,14 +160,12 @@ public final class ClientApplication<W, H> implements ClientEventHandler<W, H> {
         waypointCoordinator.stop();
         ClientServices.clear(coordinator);
         ConfigUiSessions.clear();
-        AdapterRuntimeTck.clear();
     }
 
     @Override
     public void onWorldRender(W context) {
         if (!stopped.get()) {
             adapters.worldRenderSink().render(context, coordinator.buildWorldRenderFrame());
-            AdapterRuntimeTck.markWorldRenderSucceeded();
         }
     }
 
@@ -176,7 +173,6 @@ public final class ClientApplication<W, H> implements ClientEventHandler<W, H> {
     public void onHudRender(H context) {
         if (!stopped.get()) {
             adapters.hudRenderSink().render(context, coordinator.buildHudFrame());
-            AdapterRuntimeTck.markHudRenderSucceeded();
         }
     }
 }

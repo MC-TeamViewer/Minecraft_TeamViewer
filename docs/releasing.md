@@ -52,8 +52,8 @@
    task check-neoforge-runtime TARGET=1.20.3 NEOFORGE_RUNTIME=20.3.8-beta
    ```
 
-   定时 CI 还会设置 `TEAMVIEWER_RUN_TCK=1`，在虚拟显示器中启动实际客户端；只有严格 Adapter TCK
-   写出通过报告后才结束进程。该流程内部以 `-Padapter_tck_runtime=true` 模拟 standalone 的运行时依赖
+   定时 CI 还会设置 `TEAMVIEWER_RUN_TCK=1`，在虚拟显示器中启动实际客户端；只有 Adapter TCK 通过、客户端以
+   退出码 0 自行结束后才判定通过。该流程内部以 `-Padapter_tck_runtime=true` 模拟 standalone 的运行时依赖
    布局；普通发布构建不会展开 JarJar。本地只想做依赖与打包兼容检查时无需设置该变量。
 
    如果官方版本高于清单 pin，必须先通过对应目标构建，再同步提高 `neoforge_version` 和

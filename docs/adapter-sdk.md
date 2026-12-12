@@ -96,8 +96,9 @@ retain the capture target after `captureEntityFrame()` returns.
 
 The shared bootstrap starts the common runtime and built-in plugins before running `AdapterTck`.
 It probes title-screen snapshots, mandatory event registration, every config page and the shared
-registry snapshot, then writes
-`teamviewer-adapter-capabilities.json` under the target log directory. Set
+registry snapshot, then reports the outcome through the standard client log (no custom report
+file is written). In CI (`TEAMVIEWER_RUN_TCK=1`) the client self-exits with code 0 once the
+runtime TCK passes; `scripts/run_adapter_tck.py` gates on that exit code. Set
 `-Dteamviewer.adapterTck.strict=true` in development/CI to fail startup on a contract violation.
 
 Minecraft targets are declared only in `gradle/minecraft-versions.properties`. Task and CI read

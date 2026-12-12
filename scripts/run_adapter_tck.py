@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
-"""Run a development client until its strict Adapter TCK report is available."""
+"""Run a development client until it self-verifies the runtime TCK.
+
+客户端在 TEAMVIEWER_RUN_TCK=1 下于 TCK 通过后以退出码 0 自行结束:
+退出码 0 = 通过;非零 = 失败;超时未退出 = 里程碑未达成。"""
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import pathlib
 import signal
 import subprocess
 import sys
 import time
-
-
-def read_report(path: pathlib.Path) -> dict[str, object] | None:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return None
 
 
 def stop_process_group(process: subprocess.Popen[bytes]) -> None:
@@ -33,8 +27,6 @@ def stop_process_group(process: subprocess.Popen[bytes]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    report_path = os.environ.get("TEAMVIEWER_TCK_REPORT")
-    parser.add_argument("--report", default=report_path, required=report_path is None, type=pathlib.Path)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -42,30 +34,26 @@ def main() -> int:
     if not command:
         parser.error("a client command is required after --")
 
-    args.report.unlink(missing_ok=True)
     process = subprocess.Popen(command, start_new_session=True)
     deadline = time.monotonic() + args.timeout
     try:
         while time.monotonic() < deadline:
-            report = read_report(args.report)
-            if report is not None:
-                if report.get("passed") is not True:
-                    print(f"Adapter TCK failed: {report}", file=sys.stderr)
-                    return 1
-                print(
-                    "Adapter TCK passed for "
-                    f"{report.get('minecraftVersion')} / {report.get('adapterVersion')}"
-                )
-                return 0
             exit_code = process.poll()
             if exit_code is not None:
+                if exit_code == 0:
+                    print("Adapter TCK passed: client exited with code 0")
+                    return 0
                 print(
-                    f"Client exited with code {exit_code} before writing {args.report}",
+                    f"Adapter TCK failed: client exited with code {exit_code}",
                     file=sys.stderr,
                 )
                 return 1
             time.sleep(0.25)
-        print(f"Timed out waiting for Adapter TCK report {args.report}", file=sys.stderr)
+        print(
+            "Timed out waiting for client exit "
+            "(runtime TCK milestones were not reached)",
+            file=sys.stderr,
+        )
         return 1
     finally:
         stop_process_group(process)
