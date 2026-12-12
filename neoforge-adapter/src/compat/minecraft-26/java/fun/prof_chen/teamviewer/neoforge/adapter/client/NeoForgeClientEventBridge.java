@@ -15,7 +15,6 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.lifecycle.ClientStoppingEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -53,7 +52,7 @@ public final class NeoForgeClientEventBridge
                 handler.onSystemChatMessage(new SystemChatMessageSnapshot(
                         event.getMessage().getString(), event.isOverlay())));
         NeoForge.EVENT_BUS.addListener((ClientStoppingEvent ignored) -> handler.onClientStopping());
-        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post event) -> handler.onHudRender(event.getGuiGraphics()));
+        NeoForgeHudEvent.register(handler::onHudRender);
         // Gizmos must be emitted before LevelRenderer finalizes its per-frame collector.
         NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterOpaqueFeatures event) -> handler.onWorldRender(event));
     }

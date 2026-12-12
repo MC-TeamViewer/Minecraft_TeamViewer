@@ -1,7 +1,7 @@
 # TeamViewRelay Mod
 
 TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野、实体、战术报点和共享路标。
-本仓库版本为 `v0.10.0-alpha.11-proto0.9.2`。支持范围如下：
+本仓库版本为 `v0.10.0-proto0.9.2`。支持范围如下：
 
 | 安装产物 | Loader | 可运行的 Minecraft 版本 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野
 Minecraft `1.20.3`、`1.20.5`、`1.21.2`、`1.21.6`、`1.21.7`、`1.21.9` 和 `26.4`
 只有 beta NeoForge，相关独立版属于实验性目标。构建时分别固定到已验证的最低 Loader，玩家可以更新
 同一 Minecraft 版本线内的 NeoForge；若新版 beta 出现兼容问题，请先回退到清单中的最低版本并附日志反馈。
-Minecraft `1.20.1` 不作为 NeoForge 目标，计划由后续独立 Forge 版本支持。
+Minecraft `26.4` 需要 NeoForge `26.4.0.24-beta` 或同一版本线的更高版本。Minecraft `1.20.1` 不作为 NeoForge 目标，计划由后续独立 Forge 版本支持。
 
 `26.2` 的客户端 UI、相机和 JourneyMap API 有变更，请使用对应产物。NeoForge 最低版本为 `26.2.0.95`。Minecraft `26.3` 和 `26.4` 的 Fabric 目标需要 Loader `0.20.1` 或更高版本。Fabric 26.4 的 JourneyMap 插件暂报版本不支持。
 
@@ -79,7 +79,7 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 | `1.20.5`–`1.21.11` | Java 21 |
 | `26.1`–`26.4` | Java 25 |
 
-从 `v0.10.0-alpha.11` 起，每个包都有内嵌版和文件名带 `QUIC-On-Demand` 的按需版，二选一安装。内嵌版的
+从 `v0.10.0` 起，每个包都有内嵌版和文件名带 `QUIC-On-Demand` 的按需版，二选一安装。内嵌版的
 QUIC 依赖覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。按需版首次连接裸 QUIC 或 WebTransport 时，在配置页
 点击「连接」，查看下载量和来源后点击「下载并连接」。配置首页会显示下载进度条、百分比和本次下载量。
 点击「取消下载」可中止请求并停止本次连接，关闭配置页则会继续下载。已校验的依赖会保留，下次只需确认并下载剩余文件。
@@ -329,7 +329,7 @@ task check-fabric-runtime RUNTIME=1.21
 
 - Minecraft 支持范围以 `gradle/minecraft-versions.properties` 为唯一来源；运行
   `python3 scripts/minecraft_targets.py list-fabric`、`list-neoforge` 或 `list-official` 查询
-- Mod：`v0.10.0-alpha.11-proto0.9.2`
+- Mod：`v0.10.0-proto0.9.2`
 - 协议版本：`0.9.2`
 - 最低兼容协议版本：`0.6.1`
 
@@ -348,7 +348,7 @@ git add third_party/TeamViewRelay-Protocol
 ./gradlew build
 ```
 
-版本号采用“双版本号”约定，例如 `v0.10.0-alpha.11-proto0.9.2`：
+版本号采用“双版本号”约定，例如 `v0.10.0-proto0.9.2`：
 
 - 前半段是程序版本号，用于表示 Mod 自身功能迭代
 - 后半段是网络协议版本号，用于表示可与哪些配套组件互通

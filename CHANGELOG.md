@@ -1,11 +1,14 @@
 # Changelog
 
-## v0.10.0-alpha.11-proto0.9.2
+## v0.10.0-proto0.9.2 - 2026-12-13
 
+- 从 `v0.9.0` 升级时，请将 `config/team-view-relay.json` 移至 `config/team-view-relay/`。使用根路径前请先升级后端；旧 WebSocket 地址 `/mc-client` 不能用于 WebTransport。
+- 除 WebSocket 外，支持 `quic://host:8767` 裸 QUIC 直连。支持上下行位置数据报、下行 zstd 压缩与字典协商，修复位置乱序和重连时旧连接未释放的问题。
+- 修复 Fabric 1.21.9 至 1.21.11 进入服务器时可能发生的相机调用崩溃。
 - Mod 支持 WebTransport，可与网页共用 `https://host:8766`。WebSocket 与 WebTransport 使用根路径和已有首帧握手识别身份，保留历史路径。旧配置中的 HTTP(S) 地址仍按 WebSocket 语义迁移。
 - `QUIC-On-Demand` 版只在使用 WebTransport 时额外下载 HTTP/3 依赖。裸 QUIC 和 WebSocket 不需要该依赖。
 - 协议升级至 `0.9.2`，最低兼容版本仍为 `0.6.1`。支持上报玩家 UUID 来源及显示可信位置源的敌对标记，手动标记优先。
-- 支持 Minecraft 26.3 和 26.4 的 Fabric 与 NeoForge 独立包和 All-in-One。NeoForge 26.4 使用 beta Loader。Fabric 26.4 的 JourneyMap 联动暂不可用。
+- 支持 Minecraft 26.3 和 26.4 的 Fabric 与 NeoForge 独立包和 All-in-One。适配 NeoForge 26.4 的新 HUD 事件，最低版本为 `26.4.0.24-beta`。Fabric 26.4 的 JourneyMap 联动暂不可用。
 - Minecraft 26.2–26.4 的配置页默认键改为单引号键 `'`，避开原版好友列表的 `O` 键。
 - Fabric 与 NeoForge 的独立包和 All-in-One 均提供内嵌 QUIC 版及 `QUIC-On-Demand` 版。按需版仅在玩家确认后，才从 Maven Central 下载当前系统需要的 Netty 依赖。下载完成后校验 SHA-256 并复用本地缓存。
 - 内嵌版优先使用随包提供的依赖，覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。

@@ -170,7 +170,7 @@ class MinecraftTargetsTest(unittest.TestCase):
             "20.3.8-beta", "20.3.9-beta", "20.4.251",
             "20.5.21-beta", "21.2.1-beta", "21.6.20-beta",
             "21.7.25-beta", "21.9.16-beta", "26.2.0.95", "26.3.0.119",
-            "26.4.0.4-beta", "26.4.0.5-beta", "26.5.0.0-beta",
+            "26.4.0.24-beta", "26.4.0.25-beta", "26.5.0.0-beta",
         )
         payload = minecraft_targets.latest_neoforge_runtime_matrix(matrix, available)
         selected = {
@@ -179,7 +179,7 @@ class MinecraftTargetsTest(unittest.TestCase):
 
         self.assertEqual("20.3.9-beta", selected["1.20.3"])
         self.assertNotIn("26.2", selected)
-        self.assertEqual("26.4.0.5-beta", selected["26.4"])
+        self.assertEqual("26.4.0.25-beta", selected["26.4"])
         self.assertEqual(7, len(selected))
 
     def test_every_adapter_source_has_one_explainable_origin(self) -> None:
