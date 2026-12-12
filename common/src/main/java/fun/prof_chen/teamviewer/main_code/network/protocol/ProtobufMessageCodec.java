@@ -409,6 +409,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		setOptionalString(builder::setDimension, normalizeText(value.get("dimension")));
 		setOptionalString(builder::setPlayerName, normalizeText(value.get("playerName")));
 		setOptionalString(builder::setPlayerUuid, normalizeText(value.get("playerUUID")));
+		if (builder.hasPlayerUuid()) builder.setPlayerUuidSourceKind(PlayerUuidSourceKind.PLAYER_UUID_SOURCE_KIND_GAME_PROFILE);
 		setOptionalDouble(builder::setHealth, toDoubleOrNull(value.get("health")));
 		setOptionalDouble(builder::setMaxHealth, toDoubleOrNull(value.get("maxHealth")));
 		setOptionalDouble(builder::setArmor, toDoubleOrNull(value.get("armor")));
@@ -910,6 +911,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		mapped.put("dimension", value.getDimension());
 		mapped.put("playerName", value.getPlayerName());
 		mapped.put("playerUUID", value.getPlayerUuid());
+		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
 		mapped.put("lastSeenAtUtcMs", value.getLastSeenAtUtcMs());
 		mapped.put("positionObservedAtUtcMs", value.getPositionObservedAtUtcMs());
 		mapped.put("offlineDetectedAtUtcMs", value.getOfflineDetectedAtUtcMs());
@@ -950,6 +952,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		if (value.hasUuid()) mapped.put("uuid", value.getUuid());
 		mapped.put("name", value.getName());
 		mapped.put("aliases", new ArrayList<>(value.getAliasesList()));
+		if (value.hasUuidSourceKind()) mapped.put("uuidSourceKind", value.getUuidSourceKind().name());
 		mapped.put("affiliationIds", new ArrayList<>(value.getAffiliationIdsList()));
 		return mapped;
 	}
@@ -1009,6 +1012,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		mapped.put("dimension", value.getDimension());
 		if (value.hasPlayerName()) mapped.put("playerName", value.getPlayerName());
 		if (value.hasPlayerUuid()) mapped.put("playerUUID", value.getPlayerUuid());
+		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
 		if (value.hasHealth()) mapped.put("health", value.getHealth());
 		if (value.hasMaxHealth()) mapped.put("maxHealth", value.getMaxHealth());
 		if (value.hasArmor()) mapped.put("armor", value.getArmor());
@@ -1033,6 +1037,7 @@ public final class ProtobufMessageCodec implements MessageCodec {
 		if (value.hasDimension()) mapped.put("dimension", value.getDimension());
 		if (value.hasPlayerName()) mapped.put("playerName", value.getPlayerName());
 		if (value.hasPlayerUuid()) mapped.put("playerUUID", value.getPlayerUuid());
+		if (value.hasPlayerUuidSourceKind()) mapped.put("playerUuidSourceKind", value.getPlayerUuidSourceKind().name());
 		if (value.hasHealth()) mapped.put("health", value.getHealth());
 		if (value.hasMaxHealth()) mapped.put("maxHealth", value.getMaxHealth());
 		if (value.hasArmor()) mapped.put("armor", value.getArmor());
