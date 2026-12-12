@@ -55,7 +55,7 @@ tasks.register("verifySourcePlanParity") {
     description = "Require Gradle and the Python target CLI to resolve identical adapter source plans."
     inputs.file(file("gradle/minecraft-versions.properties"))
     inputs.file(file("scripts/minecraft_targets.py"))
-    inputs.files(fileTree("fabric/src"), fileTree("neoforge-adapter/src"))
+    inputs.files(fileTree("fabric/src"), fileTree("neoforge-adapter/src"), fileTree("minecraft-adapter/src"))
     doLast {
         def legacyTargets = minecraftVersionProperties.getProperty("neoforge_legacy_targets")
                 .split(",").collect { it.trim() } as Set

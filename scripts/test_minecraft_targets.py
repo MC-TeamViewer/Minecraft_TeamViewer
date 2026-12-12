@@ -142,8 +142,8 @@ class MinecraftTargetsTest(unittest.TestCase):
             for release in target_profile["covers"].split(","):
                 owners[release].append(target)
 
-        self.assertEqual(19, len(matrix.neoforge))
-        self.assertEqual(21, len(owners))
+        self.assertEqual(21, len(matrix.neoforge))
+        self.assertEqual(23, len(owners))
         self.assertTrue(all(len(targets) == 1 for targets in owners.values()))
         self.assertNotIn("1.20.1", owners)
 
@@ -169,7 +169,8 @@ class MinecraftTargetsTest(unittest.TestCase):
         available = (
             "20.3.8-beta", "20.3.9-beta", "20.4.251",
             "20.5.21-beta", "21.2.1-beta", "21.6.20-beta",
-            "21.7.25-beta", "21.9.16-beta", "26.2.0.48-beta",
+            "21.7.25-beta", "21.9.16-beta", "26.2.0.95", "26.3.0.119",
+            "26.4.0.4-beta", "26.4.0.5-beta", "26.5.0.0-beta",
         )
         payload = minecraft_targets.latest_neoforge_runtime_matrix(matrix, available)
         selected = {
@@ -177,7 +178,8 @@ class MinecraftTargetsTest(unittest.TestCase):
         }
 
         self.assertEqual("20.3.9-beta", selected["1.20.3"])
-        self.assertEqual("26.2.0.48-beta", selected["26.2"])
+        self.assertNotIn("26.2", selected)
+        self.assertEqual("26.4.0.5-beta", selected["26.4"])
         self.assertEqual(7, len(selected))
 
     def test_every_adapter_source_has_one_explainable_origin(self) -> None:
@@ -189,7 +191,7 @@ class MinecraftTargetsTest(unittest.TestCase):
                 self.assertEqual(len(plan.entries), len(set(plan.entries)))
                 self.assertTrue(
                     all(entry.origin == "shared" or entry.origin.startswith(
-                        ("compat:", "native-version:", "version:")
+                        ("compat:", "native-compat:", "native-version:", "version:")
                     )
                         for entry in plan.entries.values())
                 )
@@ -217,7 +219,7 @@ class MinecraftTargetsTest(unittest.TestCase):
 
         for loader in ("fabric", "neoforge"):
             self.assertEqual(
-                "native-version:26.1",
+                "native-compat:minecraft-26",
                 minecraft_targets.source_plan(matrix, loader, "26.2").entries[screen].origin,
             )
 
@@ -282,7 +284,7 @@ class MinecraftTargetsTest(unittest.TestCase):
             if path.is_dir()
         }
 
-        self.assertEqual(12, len(expected))
+        self.assertEqual(13, len(expected))
         self.assertEqual(expected, actual)
         self.assertEqual(
             "26.1",
@@ -451,7 +453,7 @@ class MinecraftTargetsTest(unittest.TestCase):
             wrappers,
         )
         self.assertIn(
-            "gradle-9.5.1-bin.zip",
+            "gradle-9.8.1-bin.zip",
             (minecraft_targets.ROOT / wrappers[0]).read_text(encoding="utf-8"),
         )
 

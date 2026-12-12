@@ -247,27 +247,30 @@ def source_plan(matrix: Matrix, loader: str, target: str) -> SourcePlan:
     }
     selected_layers: list[str] = []
     compat_owners: dict[pathlib.Path, str] = {}
-    compat_root = source_root / "compat"
-    if compat_root.is_dir():
-        for layer_root in sorted(path for path in compat_root.iterdir() if path.is_dir()):
-            metadata_path = layer_root / "layer.properties"
-            if not metadata_path.is_file():
-                raise SystemExit(f"Compatibility layer has no layer.properties: {layer_root}")
-            metadata = read_properties(metadata_path)
-            adapters = tuple(value.strip() for value in metadata.get("adapters", "").split(",") if value.strip())
-            if adapter not in adapters:
-                continue
-            selected_layers.append(layer_root.name)
-            layer_files = _source_files(layer_root)
-            for relative, path in layer_files.items():
-                previous = compat_owners.get(relative)
-                if previous is not None:
-                    raise SystemExit(
-                        f"Adapter {module}:{adapter} selects conflicting compatibility layers "
-                        f"{previous} and {layer_root.name} for {relative}"
-                    )
-                compat_owners[relative] = layer_root.name
-                entries[relative] = SourceEntry(path, f"compat:{layer_root.name}")
+    def select_layers(compat_root: pathlib.Path, origin: str) -> None:
+        if compat_root.is_dir():
+            for layer_root in sorted(path for path in compat_root.iterdir() if path.is_dir()):
+                metadata_path = layer_root / "layer.properties"
+                if not metadata_path.is_file():
+                    raise SystemExit(f"Compatibility layer has no layer.properties: {layer_root}")
+                metadata = read_properties(metadata_path)
+                adapters = tuple(value.strip() for value in metadata.get("adapters", "").split(",") if value.strip())
+                if adapter not in adapters:
+                    continue
+                selected_layers.append(layer_root.name)
+                layer_files = _source_files(layer_root)
+                for relative, path in layer_files.items():
+                    previous = compat_owners.get(relative)
+                    if previous is not None:
+                        raise SystemExit(
+                            f"Adapter {module}:{adapter} selects conflicting compatibility layers "
+                            f"{previous} and {layer_root.name} for {relative}"
+                        )
+                    compat_owners[relative] = layer_root.name
+                    entries[relative] = SourceEntry(path, f"{origin}:{layer_root.name}")
+
+    select_layers(source_root / "compat", "compat")
+    select_layers(ROOT / "minecraft-adapter" / "src" / "compat", "native-compat")
     native_version_root = ROOT / "minecraft-adapter" / "src" / "version" / adapter
     for relative, path in _source_files(native_version_root).items():
         entries[relative] = SourceEntry(path, f"native-version:{adapter}")
@@ -284,8 +287,8 @@ def source_plan(matrix: Matrix, loader: str, target: str) -> SourcePlan:
 
 
 def validate_source_layout(matrix: Matrix) -> None:
-    native_root = ROOT / "minecraft-adapter" / "src" / "version"
-    if native_root.is_dir():
+    native_root = ROOT / "minecraft-adapter" / "src"
+    for native_root in (native_root / "compat", native_root / "version"):
         for source in sorted(native_root.rglob("*.java")):
             text = source.read_text(encoding="utf-8")
             if re.search(r"\b(?:net\.fabricmc|net\.neoforged|net\.minecraftforge)\b", text):
@@ -601,8 +604,8 @@ def load_manifest(*, require_source_dirs: bool = True) -> Matrix:
     neoforge_modern = csv_property(properties, "neoforge_modern_targets")
     neoforge_legacy = csv_property(properties, "neoforge_legacy_targets")
 
-    if official[0] != "1.18" or official[-1] != "26.2":
-        raise SystemExit(f"Official release bounds must be 1.18..26.2; got {official[0]}..{official[-1]}")
+    if official[0] != "1.18":
+        raise SystemExit(f"Official releases must begin at 1.18; got {official[0]}")
     shared_java_text = properties.get("shared_java_release", "")
     if not shared_java_text.isdigit():
         raise SystemExit(f"Invalid shared_java_release: {shared_java_text!r}")

@@ -16,6 +16,11 @@ pluginManagement {
     def selectedLoomVersion = versionProperties.getProperty(
             "fabric.${selectedTarget}.loom_version",
             versionProperties.getProperty("fabric.default.loom_version"))
+    def selectedNeoForgeTarget = providers.gradleProperty("neoforge_target")
+            .getOrElse(versionProperties.getProperty("default_neoforge_target"))
+    def selectedModDevVersion = versionProperties.getProperty(
+            "neoforge.${selectedNeoForgeTarget}.moddev_version",
+            versionProperties.getProperty("neoforge_moddev_version"))
 
     repositories {
         maven {
@@ -32,7 +37,7 @@ pluginManagement {
     plugins {
         id 'fabric-loom' version selectedLoomVersion
         id 'net.fabricmc.fabric-loom' version selectedLoomVersion
-        id 'net.neoforged.moddev' version versionProperties.getProperty('neoforge_moddev_version')
+        id 'net.neoforged.moddev' version selectedModDevVersion
     }
 }
 

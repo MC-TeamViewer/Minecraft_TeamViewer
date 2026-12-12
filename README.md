@@ -5,18 +5,17 @@ TeamViewRelay 的 Minecraft 客户端 Mod，用于在游戏内共享队友视野
 
 | 安装产物 | Loader | 可运行的 Minecraft 版本 |
 | --- | --- | --- |
-| Fabric All-in-One | Fabric | `1.18`–`26.2` 之间的全部 31 个正式版本 |
-| Fabric 独立版 | Fabric | 同上，由 17 个按 API 家族划分的 Jar 覆盖 |
-| NeoForge All-in-One（实验性） | NeoForge | `1.20.2`–`26.2` 之间的全部 21 个正式版本 |
-| NeoForge 独立版 | NeoForge | 同上，由 19 个针对实际 Minecraft/NeoForge 组合编译的 Jar 覆盖 |
+| Fabric All-in-One | Fabric | `1.18`–`26.4` 之间的全部 33 个正式版本 |
+| Fabric 独立版 | Fabric | 同上，由 19 个按 API 家族划分的 Jar 覆盖 |
+| NeoForge All-in-One（实验性） | NeoForge | `1.20.2`–`26.4` 之间的全部 23 个正式版本 |
+| NeoForge 独立版 | NeoForge | 同上，由 21 个针对实际 Minecraft/NeoForge 组合编译的 Jar 覆盖 |
 
-Minecraft `1.20.3`、`1.20.5`、`1.21.2`、`1.21.6`、`1.21.7`、`1.21.9` 和 `26.2`
+Minecraft `1.20.3`、`1.20.5`、`1.21.2`、`1.21.6`、`1.21.7`、`1.21.9` 和 `26.4`
 只有 beta NeoForge，相关独立版属于实验性目标。构建时分别固定到已验证的最低 Loader，玩家可以更新
 同一 Minecraft 版本线内的 NeoForge；若新版 beta 出现兼容问题，请先回退到清单中的最低版本并附日志反馈。
 Minecraft `1.20.1` 不作为 NeoForge 目标，计划由后续独立 Forge 版本支持。
 
-`26.2` 存在客户端 UI、相机和 JourneyMap API 变更，因此使用专用产物；不要把
-`26.1.2` 产物强行放到 `26.2`。
+`26.2` 的客户端 UI、相机和 JourneyMap API 有变更，请使用对应产物。NeoForge 最低版本为 `26.2.0.95`。Minecraft `26.3` 和 `26.4` 的 Fabric 目标需要 Loader `0.20.1` 或更高版本。Fabric 26.4 的 JourneyMap 插件暂报版本不支持。
 
 Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择文件名匹配当前 Minecraft
 版本的独立版；两者不能同时安装。NeoForge All-in-One 首个版本属于实验性产物，遇到整合包或旧 FML
@@ -53,7 +52,7 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 ## 快速开始
 
 1. 安装对应版本的 Fabric Loader + Fabric API，或 NeoForge，以及 Loader 匹配的本 Mod。
-2. 启动后按 `O` 打开配置页。
+2. 进入游戏后按默认键打开配置页。Minecraft 26.2–26.4 用单引号键 `'`，更早版本用 `O`。
 3. 把 `Server URL` 改成你的后端地址，例如 `ws://127.0.0.1:8765/mc-client`。
 4. 设置同一房间号（`roomCode`），点击保存并连接。
 5. 进入同房间后，验证是否能看到队友、报点或共享路标。
@@ -78,7 +77,7 @@ Fabric 和 NeoForge 玩家都可选择对应 Loader 的 All-in-One，或选择�
 | --- | --- |
 | `1.18`–`1.20.4` | Java 17 |
 | `1.20.5`–`1.21.11` | Java 21 |
-| `26.1`–`26.2` | Java 25 |
+| `26.1`–`26.4` | Java 25 |
 
 从 `v0.10.0-alpha.11` 起，每个包都有内嵌版和文件名带 `QUIC-On-Demand` 的按需版，二选一安装。内嵌版的
 QUIC 依赖覆盖 Windows x64、Linux x64/ARM64 和 macOS x64/ARM64。按需版首次连接 `quic://` 时，在配置页
@@ -169,8 +168,8 @@ Loader 和 Minecraft 支持范围：
 - Fabric 多版本家族：`TeamViewRelay-Fabric-MC1.18-to-1.18.2-<mod_version>.jar`
 - Fabric 单版本家族：`TeamViewRelay-Fabric-MC1.20.2-<mod_version>.jar`
 - NeoForge 单版本目标：`TeamViewRelay-NeoForge-MC1.20.2-<mod_version>.jar`
-- Fabric 全版本包：`TeamViewRelay-Fabric-MC1.18-to-26.2-All-in-One-<mod_version>.jar`
-- NeoForge 全版本包：`TeamViewRelay-NeoForge-MC1.20.2-to-26.2-All-in-One-<mod_version>.jar`
+- Fabric 全版本包：`TeamViewRelay-Fabric-MC1.18-to-26.4-All-in-One-<mod_version>.jar`
+- NeoForge 全版本包：`TeamViewRelay-NeoForge-MC1.20.2-to-26.4-All-in-One-<mod_version>.jar`
 
 同一 Loader 的独立版和 All-in-One 二选一安装，不能同时放入 mods 目录。`build/adapter-artifacts`
 和 `build/neoforge-adapter-artifacts` 下的 slim adapter 仅供打包使用，不是玩家可安装产物。
@@ -217,7 +216,7 @@ Minecraft 26.1.2 + JourneyMap 6.0.5 的小地图只绘制当前视口内的 Rela
 
 游戏内首次建议配置：
 
-1. 按 `O` 打开配置界面。
+1. 按默认键打开配置界面。Minecraft 26.2–26.4 用单引号键 `'`，更早版本用 `O`。如果升级后配置键还绑在 `O`，可在「选项 → 控制 → 按键绑定」中重置该键。
 2. 填写后端 `Server URL`。
 3. 设置房间号（`roomCode`），默认是 `default`。
 4. 点击保存服务器设置，再点击连接。

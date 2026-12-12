@@ -361,8 +361,9 @@ def verifyNeoForgeStandalone = tasks.register("verifyNeoForgeStandalone") {
             if (!descriptor.contains('loaderVersion="[4,)"')) {
                 throw new GradleException("Modern NeoForge standalone must require the FML 4 descriptor schema")
             }
-            if (!descriptor.contains('logoFile="teamviewer-icon.png"')) {
-                throw new GradleException("NeoForge standalone logo must be a root Jar resource")
+            if (!descriptor.contains('logoFile="teamviewer-icon.png"')
+                    || !descriptor.contains('iconFile="teamviewer-icon.png"')) {
+                throw new GradleException("NeoForge standalone logoFile and iconFile must reference the root Jar icon")
             }
             ["modId=\"team_view_relay\"", "version=\"${neoForgeModVersion}\"",
              "versionRange=\"${minecraftVersionRange}\"",

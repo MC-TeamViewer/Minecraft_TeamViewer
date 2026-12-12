@@ -340,8 +340,9 @@ def verifyNeoForgeAio = tasks.register("verifyNeoForgeAio") {
                 throw new GradleException("NeoForge AIO descriptors do not match their FML schema")
             }
             if (!descriptor.contains('logoFile="teamviewer-icon.png"')
+                    || !descriptor.contains('iconFile="teamviewer-icon.png"')
                     || !legacyDescriptor.contains('logoFile="teamviewer-icon.png"')) {
-                throw new GradleException("NeoForge AIO logo must be a root Jar resource")
+                throw new GradleException("NeoForge AIO descriptors must reference the root Jar icon")
             }
             if (descriptor.count("[[mods]]") != 1) {
                 throw new GradleException("NeoForge AIO must declare exactly one root Mod")

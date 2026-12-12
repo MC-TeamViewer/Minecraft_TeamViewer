@@ -302,13 +302,10 @@ local function upsert(managed, id, name, x, y, z, dimension_id, color, presentat
   if state == nil then
     local position = client_objects:blockPosition(x, y, z)
     local native_dimension = dimension(dimension_id)
-    -- JourneyMap 26.2 removed createClientWaypoint while keeping createWaypoint with the
-    -- same arguments. All other full-control API v2 families expose createClientWaypoint.
-    --
-    -- JourneyMap 26.2 删除了 createClientWaypoint，但保留了参数相同的 createWaypoint。
-    -- 除 26.2 外的完整控制 API v2 系列都提供 createClientWaypoint。
+    -- JourneyMap 26.2 and 26.3 expose createWaypoint in the client API.
     local object
-    if environment.minecraft_version() == "26.2" then
+    local version = environment.minecraft_version()
+    if version == "26.2" or version == "26.3" then
       object = handles.WaypointFactory:createWaypoint(
           JM_MOD_ID, position, name, native_dimension, false)
     else

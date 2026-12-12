@@ -164,13 +164,13 @@ effective adapter compiles without common-runtime implementation classes. Loader
 initialize an event-bus holder and call `ClientBootstrap.start()`; they must not own client state
 or business timing.
 
-The `1.21.8` Fabric adapter is cross-compiled for Minecraft 1.21.6–1.21.8. The `26.1` source family
-is compiled into the 26.1.2 and 26.2 artifacts; cached compatibility access isolates the client UI,
-camera and HUD API changes introduced by 26.2. Do not widen metadata beyond these ranges without
+The `1.21.8` Fabric adapter is cross-compiled for Minecraft 1.21.6–1.21.8. The `26.1` source family is compiled into the 26.1.2, 26.2, and 26.3 artifacts.
+The 26.4 adapter shares the Minecraft 26 source layers and supplies native screen, text, input,
+and render API shims. Loader-independent compatibility layers live under `minecraft-adapter/src/compat`. Do not widen metadata beyond these ranges without
 cross-compiling the adapter and checking optional-Mod entrypoints against the real target APIs.
 
-NeoForge compiles every official Minecraft release from 1.20.2 through 26.2 as its own binary target.
-The beta-only 1.20.3/1.20.5/1.21.2/1.21.6/1.21.7/1.21.9 targets reuse the proven
+NeoForge compiles every official Minecraft release from 1.20.2 through 26.4, with the 26.1 patch releases sharing a target.
+The 26.4 target uses beta NeoForge. The beta-only 1.20.3/1.20.5/1.21.2/1.21.6/1.21.7/1.21.9 targets reuse the proven
 1.20.4/1.20.6/1.21.3/1.21.8/1.21.8/1.21.10 source families respectively, but never reuse their
 bytecode. Minecraft 1.20.1 is reserved for a future Forge loader implementation and must not add
 `net.minecraftforge.*` classes or a second `@Mod` entrypoint to the NeoForge AIO.

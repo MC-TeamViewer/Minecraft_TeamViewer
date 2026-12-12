@@ -21,7 +21,10 @@ ext.resolveAdapterSourceLayers = { File sourceRoot, String adapter ->
 
     def sharedRoot = new File(sourceRoot, "shared")
     def versionBase = new File(sourceRoot, "version")
-    def knownAdapters = versionBase.listFiles()?.findAll { it.isDirectory() }?.collect { it.name } ?: []
+    def adapterNames = { File base ->
+        base.listFiles()?.findAll { it.isDirectory() }?.collect { it.name } ?: []
+    }
+    def knownAdapters = adapterNames(versionBase)
     if (!knownAdapters.contains(adapter)) {
         throw new GradleException(
                 "Unknown adapter ${adapter} under ${versionBase}; known adapters: ${knownAdapters.sort()}")
@@ -39,44 +42,51 @@ ext.resolveAdapterSourceLayers = { File sourceRoot, String adapter ->
     }
     def selectedLayers = []
     def compatibilityOwners = [:]
-    def compatRoot = new File(sourceRoot, "compat")
-    if (compatRoot.isDirectory()) {
-        compatRoot.listFiles().findAll { it.isDirectory() }.sort { it.name }.each { layerRoot ->
-            def metadata = new File(layerRoot, "layer.properties")
-            if (!metadata.isFile()) {
-                throw new GradleException("Compatibility layer has no layer.properties: ${layerRoot}")
-            }
-            def adapters = readProperties(metadata).getProperty("adapters", "")
-                    .split(",").collect { it.trim() }.findAll { !it.isEmpty() }
-            if (adapters.size() < 2) {
-                throw new GradleException(
-                        "Compatibility layer must cover at least two adapters: ${layerRoot}")
-            }
-            if (adapters.toSet().size() != adapters.size() || !knownAdapters.containsAll(adapters)) {
-                throw new GradleException(
-                        "Compatibility layer has invalid adapters ${adapters}: ${layerRoot}")
-            }
-            def layerFiles = sourceFiles(layerRoot)
-            if (layerFiles.isEmpty()) {
-                throw new GradleException(
-                        "Compatibility layer has no sources or resources: ${layerRoot}")
-            }
-            if (!adapters.contains(adapter)) return
-            selectedLayers << layerRoot
-            layerFiles.each { relative, source ->
-                def previous = compatibilityOwners[relative]
-                if (previous != null) {
-                    throw new GradleException(
-                            "Adapter ${adapter} selects conflicting compatibility layers " +
-                                    "${previous.name} and ${layerRoot.name} for ${relative}")
+    def selectLayers = { File compatRoot, List validAdapters, String origin ->
+        if (compatRoot.isDirectory()) {
+            compatRoot.listFiles().findAll { it.isDirectory() }.sort { it.name }.each { layerRoot ->
+                def metadata = new File(layerRoot, "layer.properties")
+                if (!metadata.isFile()) {
+                    throw new GradleException("Compatibility layer has no layer.properties: ${layerRoot}")
                 }
-                compatibilityOwners[relative] = layerRoot
-                effective[relative] = source
-                origins[relative] = "compat:${layerRoot.name}"
+                def adapters = readProperties(metadata).getProperty("adapters", "")
+                        .split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+                if (adapters.size() < 2) {
+                    throw new GradleException(
+                            "Compatibility layer must cover at least two adapters: ${layerRoot}")
+                }
+                if (adapters.toSet().size() != adapters.size() || !validAdapters.containsAll(adapters)) {
+                    throw new GradleException(
+                            "Compatibility layer has invalid adapters ${adapters}: ${layerRoot}")
+                }
+                def layerFiles = sourceFiles(layerRoot)
+                if (layerFiles.isEmpty()) {
+                    throw new GradleException(
+                            "Compatibility layer has no sources or resources: ${layerRoot}")
+                }
+                if (!adapters.contains(adapter)) return
+                selectedLayers << layerRoot
+                layerFiles.each { relative, source ->
+                    def previous = compatibilityOwners[relative]
+                    if (previous != null) {
+                        throw new GradleException(
+                                "Adapter ${adapter} selects conflicting compatibility layers " +
+                                        "${previous.name} and ${layerRoot.name} for ${relative}")
+                    }
+                    compatibilityOwners[relative] = layerRoot
+                    effective[relative] = source
+                    origins[relative] = "${origin}:${layerRoot.name}"
+                }
             }
         }
     }
-    def nativeVersionRoot = rootProject.file("minecraft-adapter/src/version/${adapter}")
+    selectLayers(new File(sourceRoot, "compat"), knownAdapters, "compat")
+    def nativeRoot = rootProject.file("minecraft-adapter/src")
+    def nativeAdapters = ["fabric", "neoforge-adapter"].collectMany {
+        adapterNames(rootProject.file("${it}/src/version"))
+    }.unique()
+    selectLayers(new File(nativeRoot, "compat"), nativeAdapters, "native-compat")
+    def nativeVersionRoot = new File(nativeRoot, "version/${adapter}")
     if (nativeVersionRoot.isDirectory()) {
         sourceFiles(nativeVersionRoot).each { relative, source ->
             effective[relative] = source

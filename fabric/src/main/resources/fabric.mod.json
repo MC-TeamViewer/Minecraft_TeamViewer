@@ -23,9 +23,7 @@
     "client": [
       "fun.prof_chen.teamviewer.client.TeamviewerClient"
     ],
-    "journeymap": [
-      "fun.prof_chen.teamviewer.main_code.mapbridge.provider.journey.JourneyMapClientPlugin"
-    ],
+    "journeymap": ["fun.prof_chen.teamviewer.main_code.mapbridge.provider.journey.JourneyMapClientPlugin"],
     "modmenu": [
       "fun.prof_chen.teamviewer.client.TeamviewerModMenuApi"
     ]

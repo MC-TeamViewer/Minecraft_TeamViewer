@@ -129,7 +129,6 @@ def generateUniversalMetadata = tasks.register("generateUniversalMetadata") {
                 entrypoints: [
                         "fabric-datagen": ["fun.prof_chen.teamviewer.client.TeamviewerDataGenerator"],
                         client: ["fun.prof_chen.teamviewer.client.TeamviewerClient"],
-                        journeymap: ["fun.prof_chen.teamviewer.main_code.mapbridge.provider.journey.JourneyMapClientPlugin"],
                         modmenu: ["fun.prof_chen.teamviewer.client.TeamviewerModMenuApi"]
                 ],
                 mixins: [
@@ -295,6 +294,13 @@ def verifyUniversalJar = tasks.register("verifyUniversalJar") {
                             || adapterMod.depends?.minecraft != target.minecraftRange
                             || adapterMod.depends?.java != ">=${target.adapterJavaRelease}") {
                         throw new GradleException("Invalid nested adapter metadata for ${target.minecraft}")
+                    }
+                    def journeyMapEntrypoint = "fun.prof_chen.teamviewer.main_code.mapbridge.provider.journey.JourneyMapClientPlugin"
+                    def journeyMapEnabled = targetProfiles[target.minecraft].journeymap_dependency != null
+                    def expectedJourneyMap = journeyMapEnabled ? [journeyMapEntrypoint] : []
+                    if ((adapterMod.entrypoints?.journeymap ?: []) != expectedJourneyMap
+                            || (journeyMapEnabled && adapterZip.getEntry(journeyMapEntrypoint.replace('.', '/') + ".class") == null)) {
+                        throw new GradleException("Invalid JourneyMap entrypoint for ${target.minecraft}")
                     }
                     def providerPath = "META-INF/services/fun.prof_chen.teamviewer.main_code.client.sdk.ClientAdapterFactory"
                     def providers = multiVersionPackaging.readZipText(adapterZip, providerPath)

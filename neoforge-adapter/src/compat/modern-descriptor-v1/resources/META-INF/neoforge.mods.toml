@@ -13,6 +13,7 @@ description='''
 authors="Prof. Chen"
 displayURL="https://github.com/MC-TeamViewer/Minecraft_TeamViewer"
 logoFile="teamviewer-icon.png"
+iconFile="teamviewer-icon.png"
 displayTest="IGNORE_ALL_VERSION"
 
 [[dependencies.team_view_relay]]

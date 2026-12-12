@@ -66,7 +66,8 @@ def mappingsMode = runtimeProperty("mappings_mode") ?: profileProperty("mappings
 def yarnMappings = runtimeProperty("yarn_mappings") ?: minecraftVersionProperties.getProperty(
         "fabric.${minecraftTarget}.yarn_mappings")
 def modmenuVersion = profileProperty("modmenu_version")
-def journeyMapDependency = profileProperty("journeymap_dependency")
+def journeyMapDependency = selectedProfile["journeymap_dependency"]
+def journeyMapEntrypoint = "fun.prof_chen.teamviewer.main_code.mapbridge.provider.journey.JourneyMapClientPlugin"
 def parseMapDeclaration = { String plugin ->
     def value = mapModVersionProperties.getProperty("map.${minecraftTargetVersion}.${plugin}")
     if (value == null || value.isBlank()) {
@@ -264,8 +265,8 @@ dependencies {
         modLocalRuntime("com.terraformersmc:modmenu:${modmenuVersion}") {
             transitive = false
         }
-        modCompileOnly(journeyMapDependency) {
-            transitive = false
+        if (journeyMapDependency != null) {
+            modCompileOnly(journeyMapDependency) { transitive = false }
         }
         if (journeyMapTestDependency != null) {
             modLocalRuntime(journeyMapTestDependency) {
@@ -283,7 +284,7 @@ dependencies {
         implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
         compileOnly "com.terraformersmc:modmenu:${modmenuVersion}"
         runtimeOnly "com.terraformersmc:modmenu:${modmenuVersion}"
-        compileOnly journeyMapDependency
+        if (journeyMapDependency != null) compileOnly journeyMapDependency
         if (journeyMapTestDependency != null) runtimeOnly journeyMapTestDependency
         if (xaeroMinimapTestDependency != null) runtimeOnly xaeroMinimapTestDependency
         if (xaeroWorldMapTestDependency != null) runtimeOnly xaeroWorldMapTestDependency
@@ -415,8 +416,8 @@ def verifyMapPluginContracts = tasks.register("verifyMapPluginContracts") {
                     throw new GradleException("JourneyMap ${minecraftTargetVersion} merged family unexpectedly has presentation controls")
                 }
                 requireTokens(factory, "JourneyMap ${minecraftTargetVersion} WaypointFactory",
-                        [minecraftTargetVersion == "26.2" ? "createWaypoint" : "createClientWaypoint"])
-                if (["26.1.2", "26.2"].contains(minecraftTargetVersion)) {
+                        [["26.2", "26.3"].contains(minecraftTargetVersion) ? "createWaypoint" : "createClientWaypoint"])
+                if (["26.1.2", "26.2", "26.3"].contains(minecraftTargetVersion)) {
                     def group = requireClass(jar, "journeymap/api/v2/common/waypoint/WaypointGroup.class")
                     requireTokens(requireClass(jar, "journeymap/api/v2/client/IClientAPI.class"),
                             "JourneyMap ${minecraftTargetVersion} waypoint groups",
@@ -506,11 +507,15 @@ processResources {
     inputs.property "version", project.version
     inputs.property "minecraft_version", fabricMinecraftVersionRange
     inputs.property "loader_version", loaderVersion
+    inputs.property "journeymap_entrypoint", journeyMapDependency != null
     inputs.property "fabric_api_mod_id", fabricApiModId
     inputs.property "java_version", gameJavaVersion
     filteringCharset = "UTF-8"
 
     filesMatching("fabric.mod.json") {
+        if (journeyMapDependency == null) {
+            filter { line -> line.trim().startsWith('"journeymap":') ? null : line }
+        }
         expand "version": project.version,
                 "minecraft_version": fabricMinecraftVersionRange,
                 "loader_version": loaderVersion,
@@ -749,6 +754,7 @@ def generateAdapterMetadata = tasks.register("generateAdapterMetadata") {
     inputs.property("loaderVersion", loaderVersion)
     inputs.property("fabricApiVersion", fabricApiVersion)
     inputs.property("fabricApiModId", fabricApiModId)
+    inputs.property("journeymapEntrypoint", journeyMapDependency != null)
 
     doLast {
         def outputRoot = generatedAdapterMetadataDirectory.get().asFile
@@ -769,6 +775,9 @@ def generateAdapterMetadata = tasks.register("generateAdapterMetadata") {
                 ],
                 custom: ["teamviewer:internal": true]
         ]
+        if (journeyMapDependency != null) {
+            fabricMetadata.entrypoints = [journeymap: [journeyMapEntrypoint]]
+        }
         new File(outputRoot, "fabric.mod.json").text =
                 groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(fabricMetadata))
         def adapterInfo = [
@@ -937,6 +946,10 @@ def verifyStandaloneArtifact = tasks.register("verifyStandaloneArtifact") {
                     || descriptor.depends?.minecraft != fabricMinecraftVersionRange
                     || descriptor.depends?.java != ">=${gameJavaVersion}") {
                 throw new GradleException("Standalone metadata does not match target ${minecraftTargetVersion}")
+            }
+            def expectedJourneyMapEntrypoints = journeyMapDependency == null ? [] : [journeyMapEntrypoint]
+            if ((descriptor.entrypoints?.journeymap ?: []) != expectedJourneyMapEntrypoints) {
+                throw new GradleException("Standalone JourneyMap entrypoint does not match the target dependency")
             }
             def expectedMixinConfigs = [
                     [config: "teamviewer.client.mixins.json", environment: "client"],
